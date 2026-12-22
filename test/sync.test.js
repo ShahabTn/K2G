@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const { startMock } = require('./mock');
+const { createRunLog } = require('../src/core/runlog');
 const { KDrive, parseDriveId } = require('../src/core/kdrive');
 const { GDrive } = require('../src/core/gdrive');
 const { RateLimiter } = require('../src/core/http');
@@ -175,6 +176,26 @@ test('wrong kDrive token gives a readable error', async (t) => {
   const { mock } = await setup(t);
   const bad = new KDrive({ token: 'nope', driveId: '42', baseUrl: mock.url });
   await assert.rejects(bad.list('1'), /token is wrong or expired/);
+});
+
+test('text held in memory is uploaded in pieces and arrives intact', async (t) => {
+  const { mock, target } = await setup(t);
+  const { GDrive } = require('../src/core/gdrive');
+  const gdrive = new GDrive({ clientId: 'c', clientSecret: 's', refreshToken: 'r', baseUrl: mock.url, tokenUrl: `${mock.url}/token`, chunkSize: 4 });
+  await gdrive.upload({ parentId: target, name: 'log.txt', data: Buffer.from('one two three'), mimeType: 'text/plain' });
+  assert.equal(mock.tree(target)['log.txt'], 'one two three');
+});
+
+test('the run log names the run and lists what happened', () => {
+  const job = { source: { path: 'kDrive / A' }, target: { path: 'My Drive / B' } };
+  const log = createRunLog({ version: '1.0.0', preview: false, job, now: new Date(2026, 0, 2, 3, 4, 5) });
+  log.add({ type: 'scan', path: '/' });
+  log.add({ type: 'copied', path: 'x.txt' });
+  log.add({ type: 'failed', path: 'y.txt', message: 'no' });
+  const text = log.text({ status: 'done', stats: { filesFound: 2, copied: 1, skipped: 0, failed: 1, folders: 0 } });
+  assert.equal(log.name, 'K2G 2026-01-02 03-04-05 copy.txt');
+  assert.match(text, /COPIED {3}x\.txt\nFAILED {3}y\.txt: no\n\nDONE\n/);
+  assert.doesNotMatch(text, /SCAN/);
 });
 
 test('rate limiter spaces calls out', async () => {

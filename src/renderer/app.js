@@ -5,14 +5,6 @@ const api = window.k2g;
 let state = null;
 let running = false;
 const editing = { kdrive: false, google: false };
-let view = 'accounts';
-
-const bothConnected = () => state.kdrive.connected && state.google.connected;
-
-function showView(name) {
-  view = name;
-  render();
-}
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -35,12 +27,7 @@ function render() {
     $(`${side}Badge`).classList.toggle('on', info.connected);
     $(`${side}Fields`).hidden = info.connected && !editing[side];
     $(`${side}Done`).hidden = !info.connected || editing[side];
-    $(`${side}Dot`).classList.toggle('on', info.connected);
   }
-  for (const name of ['copy', 'accounts']) $(`view-${name}`).hidden = view !== name;
-  document.querySelectorAll('[data-view]').forEach((button) => button.classList.toggle('on', button.dataset.view === view));
-  $('sideStatus').textContent = running ? 'Working…' : bothConnected() ? 'Ready' : 'Connect both drives';
-  $('sideStatus').classList.toggle('busy', running);
   $('kdriveWho').textContent = `kDrive ${kdrive.driveId}`;
   $('googleWho').textContent = google.email;
   if (!$('kdriveId').value) $('kdriveId').value = kdrive.driveId;
@@ -48,19 +35,22 @@ function render() {
   $('kdriveToken').placeholder = kdrive.connected ? 'Saved (leave empty to keep it)' : '';
   $('clientSecret').placeholder = google.hasSecret ? 'Saved (leave empty to keep it)' : '';
 
-  for (const [key, folder] of [['source', job.source], ['target', job.target]]) {
+  for (const [key, folder] of [['source', job.source], ['target', job.target], ['logs', job.logs]]) {
     $(`${key}Path`).textContent = folder ? folder.path : 'No folder chosen';
     $(`${key}Path`).classList.toggle('chosen', Boolean(folder));
   }
   $('includeFolder').checked = job.includeFolder;
   $('resultHint').textContent = job.source && job.target
     ? `Result: the contents of “${job.source.name}” go into ${job.target.path}${job.includeFolder ? ` / ${job.source.name}` : ''}`
+      + (job.logs ? '' : '. Choose a log folder to start copying.')
     : '';
 
   $('pickSource').disabled = running || !kdrive.connected;
   $('pickTarget').disabled = running || !google.connected;
+  $('pickLogs').disabled = running || !google.connected;
+  $('openLogs').hidden = !job.logs;
   $('includeFolder').disabled = running;
-  const ready = kdrive.connected && google.connected && job.source && job.target;
+  const ready = kdrive.connected && google.connected && job.source && job.target && job.logs;
   $('copy').disabled = running || !ready;
   $('preview').disabled = running || !ready;
   $('cancel').hidden = !running;
@@ -75,9 +65,7 @@ async function connect(side, work) {
   button.disabled = true;
   if (side === 'google') $('googleCancel').hidden = false;
   try {
-    const wasReady = bothConnected();
     state = await work();
-    if (!wasReady && bothConnected()) view = 'copy';
     editing[side] = false;
     $(side === 'kdrive' ? 'kdriveToken' : 'clientSecret').value = '';
   } catch (error) {
@@ -116,11 +104,9 @@ document.querySelectorAll('[data-disconnect]').forEach((button) => button.addEve
 }));
 document.querySelectorAll('[data-link]').forEach((button) => button.addEventListener('click', () => api.openLink(button.dataset.link)));
 
-document.querySelectorAll('[data-view]').forEach((button) => button.addEventListener('click', () => showView(button.dataset.view)));
-
 // ---------- folder picker ----------
 
-const picker = { side: '', trail: [], request: 0 };
+const picker = { key: '', side: '', trail: [], request: 0 };
 const current = () => picker.trail[picker.trail.length - 1];
 
 async function showFolder() {
@@ -163,10 +149,19 @@ async function showFolder() {
   }
 }
 
-function openPicker(side) {
+const PICKER_TITLES = {
+  source: 'Copy from which kDrive folder?',
+  target: 'Copy into which Google Drive folder?',
+  logs: 'Save the logs in which Google Drive folder?',
+};
+
+// key: which folder is being chosen (source, target or logs).
+function openPicker(key) {
+  const side = key === 'source' ? 'kdrive' : 'google';
+  picker.key = key;
   picker.side = side;
   picker.trail = [side === 'kdrive' ? { id: '1', name: 'kDrive' } : { id: 'top', name: 'Google Drive', virtual: true }];
-  $('pickerTitle').textContent = side === 'kdrive' ? 'Copy from which kDrive folder?' : 'Copy into which Google Drive folder?';
+  $('pickerTitle').textContent = PICKER_TITLES[key];
   $('newFolderName').value = '';
   $('picker').showModal();
   showFolder();
@@ -181,15 +176,16 @@ async function saveJob(changes) {
   render();
 }
 
-$('pickSource').addEventListener('click', () => openPicker('kdrive'));
-$('pickTarget').addEventListener('click', () => openPicker('google'));
+$('pickSource').addEventListener('click', () => openPicker('source'));
+$('pickTarget').addEventListener('click', () => openPicker('target'));
+$('pickLogs').addEventListener('click', () => openPicker('logs'));
 $('pickerClose').addEventListener('click', () => $('picker').close());
 $('pickerSelect').addEventListener('click', () => {
   const folder = current();
   const trail = picker.side === 'google' ? picker.trail.slice(1) : picker.trail;
   const value = { id: folder.id, name: folder.name, path: trail.map((step) => step.name).join(' / ') };
   $('picker').close();
-  saveJob(picker.side === 'kdrive' ? { source: value } : { target: value });
+  saveJob({ [picker.key]: value });
 });
 $('newFolderForm').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -240,6 +236,11 @@ api.onEvent((event) => {
     finish?.(event.result);
     return;
   }
+  if (event.type === 'saving-log') {
+    $('bar').hidden = true;
+    showStatus('Saving the log to Google Drive…');
+    return;
+  }
   if (event.type === 'waiting') {
     showStatus(`Waiting ${Math.ceil(event.ms / 1000)} s (kDrive allows 60 requests a minute)…`);
     return;
@@ -270,7 +271,7 @@ async function start(preview) {
   try {
     const finished = new Promise((resolve) => { finish = resolve; });
     await api.start({ preview }); // rejects if the run could not start
-    const { status, message, stats } = await finished;
+    const { status, message, stats, log } = await finished;
     showStats(stats);
     const differing = stats.differing ? ` ${stats.differing} existing file(s) differ in size from kDrive and were left as they are.` : '';
     if (status === 'error') showStatus(`Stopped: ${message}`, true);
@@ -278,6 +279,7 @@ async function start(preview) {
     else if (preview) showStatus(`Check finished. ${stats.copied} file(s), ${formatBytes(stats.bytes)}, would be copied. Nothing was changed.${differing}`);
     else if (stats.failed) showStatus(`Finished, but ${stats.failed} item(s) failed. Run again to retry them.${differing}`, true);
     else showStatus(`Done. ${stats.copied} file(s) copied (${formatBytes(stats.bytes)}), ${stats.skipped} already there.${differing}`);
+    if (log.error) showStatus(`${$('status').textContent}\nThe log could not be saved to Google Drive: ${log.error}`, true);
   } catch (error) {
     showStatus(error.message, true);
   } finally {
@@ -299,6 +301,5 @@ $('openLogs').addEventListener('click', () => api.openLogs());
 api.state().then((value) => {
   state = value;
   running = value.running;
-  view = bothConnected() ? 'copy' : 'accounts';
   render();
 });

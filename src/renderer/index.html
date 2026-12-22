@@ -8,129 +8,102 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <aside class="side">
-    <div class="side-scroll">
-      <div class="brand">
-        <img src="logo.png" alt="" width="52" height="52">
-        <div class="brand-txt"><b>K2G</b><span>kDrive → Google Drive</span></div>
-      </div>
-
-      <nav class="sec">
-        <div class="sec-head">MENU</div>
-        <button type="button" class="nav" data-view="copy"><span class="ic">⇄</span>Copy</button>
-        <button type="button" class="nav" data-view="accounts"><span class="ic">🔑</span>Accounts</button>
-      </nav>
-
-      <div class="sec">
-        <div class="sec-head">CONNECTIONS</div>
-        <div class="conn"><span class="dot" id="kdriveDot"></span>kDrive</div>
-        <div class="conn"><span class="dot" id="googleDot"></span>Google Drive</div>
-      </div>
-    </div>
-
-    <div class="side-foot">
-      <div class="side-status" id="sideStatus"></div>
-      <button type="button" class="btn" id="openLogs">Open logs</button>
-    </div>
-  </aside>
-
   <main>
-    <section id="view-copy" class="view">
-      <div class="head">
-        <div>
-          <h1>Copy</h1>
-          <div class="sub">A file that already exists in the same place in Google Drive is left as it is.</div>
+    <header class="top">
+      <img src="logo.png" alt="" width="42" height="42">
+      <b>K2G</b>
+      <span>kDrive → Google Drive</span>
+    </header>
+
+    <h2>Accounts</h2>
+    <div class="grid">
+      <form class="card" id="kdriveForm">
+        <h3>kDrive <span class="badge" id="kdriveBadge">Not connected</span></h3>
+        <div class="fields" id="kdriveFields">
+          <label>API token <small>scope “drive”</small>
+            <input id="kdriveToken" type="password" autocomplete="off" spellcheck="false">
+          </label>
+          <label>kDrive ID <small>number, or paste the kDrive web address</small>
+            <input id="kdriveId" type="text" autocomplete="off" spellcheck="false">
+          </label>
+          <div class="row">
+            <button type="submit" class="btn primary" id="kdriveConnect">Connect</button>
+            <button type="button" class="link" data-link="kdriveTokens">Create a token</button>
+          </div>
         </div>
+        <div class="row connected" id="kdriveDone" hidden>
+          <span id="kdriveWho"></span>
+          <button type="button" class="link" data-edit="kdrive">Change</button>
+          <button type="button" class="link" data-disconnect="kdrive">Disconnect</button>
+        </div>
+        <p class="error" id="kdriveError" role="alert"></p>
+      </form>
+
+      <form class="card" id="googleForm">
+        <h3>Google Drive <span class="badge" id="googleBadge">Not connected</span></h3>
+        <div class="fields" id="googleFields">
+          <label>OAuth client ID <small>type “Desktop app”</small>
+            <input id="clientId" type="text" autocomplete="off" spellcheck="false">
+          </label>
+          <label>Client secret
+            <input id="clientSecret" type="password" autocomplete="off" spellcheck="false">
+          </label>
+          <div class="row">
+            <button type="submit" class="btn primary" id="googleConnect">Sign in with Google</button>
+            <button type="button" class="btn" id="googleCancel" hidden>Cancel</button>
+            <button type="button" class="link" data-link="googleConsole">Google Cloud console</button>
+          </div>
+        </div>
+        <div class="row connected" id="googleDone" hidden>
+          <span id="googleWho"></span>
+          <button type="button" class="link" data-edit="google">Sign in again</button>
+          <button type="button" class="link" data-disconnect="google">Disconnect</button>
+        </div>
+        <p class="error" id="googleError" role="alert"></p>
+      </form>
+    </div>
+
+    <h2>Folders</h2>
+    <div class="grid three">
+      <div class="card folder">
+        <span class="label">From · kDrive</span>
+        <span class="path" id="sourcePath">No folder chosen</span>
+        <button type="button" class="btn" id="pickSource">Choose…</button>
+      </div>
+      <div class="card folder">
+        <span class="label">To · Google Drive</span>
+        <span class="path" id="targetPath">No folder chosen</span>
+        <button type="button" class="btn" id="pickTarget">Choose…</button>
+      </div>
+      <div class="card folder">
+        <span class="label">Logs · Google Drive</span>
+        <span class="path" id="logsPath">No folder chosen</span>
         <div class="row">
-          <button type="button" class="btn" id="preview">Check first</button>
-          <button type="button" class="btn" id="cancel" hidden>Cancel</button>
-          <button type="button" class="btn primary" id="copy">▶ Copy now</button>
+          <button type="button" class="btn" id="pickLogs">Choose…</button>
+          <button type="button" class="link" id="openLogs" hidden>Open in Drive</button>
         </div>
       </div>
+    </div>
+    <label class="check"><input type="checkbox" id="includeFolder">
+      <span>Also create the kDrive folder itself inside the Google folder</span></label>
+    <p class="hint" id="resultHint"></p>
 
-      <h2>Folders</h2>
-      <div class="grid">
-        <div class="card folder">
-          <span class="label">From · kDrive</span>
-          <span class="path" id="sourcePath">No folder chosen</span>
-          <button type="button" class="btn" id="pickSource">Choose…</button>
-        </div>
-        <div class="card folder">
-          <span class="label">To · Google Drive</span>
-          <span class="path" id="targetPath">No folder chosen</span>
-          <button type="button" class="btn" id="pickTarget">Choose…</button>
-        </div>
-      </div>
-      <label class="check"><input type="checkbox" id="includeFolder">
-        <span>Also create the kDrive folder itself inside the Google folder</span></label>
-      <p class="hint" id="resultHint"></p>
+    <div class="row actions">
+      <button type="button" class="btn primary" id="copy">▶ Copy now</button>
+      <button type="button" class="btn" id="preview">Check first</button>
+      <button type="button" class="btn" id="cancel" hidden>Cancel</button>
+      <span class="note">A file that already exists in Google Drive is left as it is.</span>
+    </div>
 
-      <p class="status" id="status" role="status"></p>
-      <progress id="bar" max="1" value="0" hidden></progress>
-      <dl class="stats" id="stats" hidden>
-        <div class="card"><dt id="copiedLabel">Copied</dt><dd id="sCopied">0</dd></div>
-        <div class="card"><dt>Already there</dt><dd id="sSkipped">0</dd></div>
-        <div class="card"><dt>New folders</dt><dd id="sFolders">0</dd></div>
-        <div class="card"><dt>Failed</dt><dd id="sFailed">0</dd></div>
-      </dl>
-      <ul class="activity card" id="activity" hidden></ul>
-    </section>
-
-    <section id="view-accounts" class="view" hidden>
-      <div class="head">
-        <div>
-          <h1>Accounts</h1>
-          <div class="sub">Your tokens stay on this computer, encrypted.</div>
-        </div>
-      </div>
-
-      <div class="grid">
-        <form class="card" id="kdriveForm">
-          <h3>kDrive <span class="badge" id="kdriveBadge">Not connected</span></h3>
-          <div class="fields" id="kdriveFields">
-            <label>API token <small>scope “drive”</small>
-              <input id="kdriveToken" type="password" autocomplete="off" spellcheck="false">
-            </label>
-            <label>kDrive ID <small>number, or paste the kDrive web address</small>
-              <input id="kdriveId" type="text" autocomplete="off" spellcheck="false">
-            </label>
-            <div class="row">
-              <button type="submit" class="btn primary" id="kdriveConnect">Connect</button>
-              <button type="button" class="link" data-link="kdriveTokens">Create a token</button>
-            </div>
-          </div>
-          <div class="row connected" id="kdriveDone" hidden>
-            <span id="kdriveWho"></span>
-            <button type="button" class="link" data-edit="kdrive">Change</button>
-            <button type="button" class="link" data-disconnect="kdrive">Disconnect</button>
-          </div>
-          <p class="error" id="kdriveError" role="alert"></p>
-        </form>
-
-        <form class="card" id="googleForm">
-          <h3>Google Drive <span class="badge" id="googleBadge">Not connected</span></h3>
-          <div class="fields" id="googleFields">
-            <label>OAuth client ID <small>type “Desktop app”</small>
-              <input id="clientId" type="text" autocomplete="off" spellcheck="false">
-            </label>
-            <label>Client secret
-              <input id="clientSecret" type="password" autocomplete="off" spellcheck="false">
-            </label>
-            <div class="row">
-              <button type="submit" class="btn primary" id="googleConnect">Sign in with Google</button>
-              <button type="button" class="btn" id="googleCancel" hidden>Cancel</button>
-              <button type="button" class="link" data-link="googleConsole">Google Cloud console</button>
-            </div>
-          </div>
-          <div class="row connected" id="googleDone" hidden>
-            <span id="googleWho"></span>
-            <button type="button" class="link" data-edit="google">Sign in again</button>
-            <button type="button" class="link" data-disconnect="google">Disconnect</button>
-          </div>
-          <p class="error" id="googleError" role="alert"></p>
-        </form>
-      </div>
-    </section>
+    <p class="status" id="status" role="status"></p>
+    <progress id="bar" max="1" value="0" hidden></progress>
+    <dl class="stats" id="stats" hidden>
+      <div class="card"><dt id="copiedLabel">Copied</dt><dd id="sCopied">0</dd></div>
+      <div class="card"><dt>Already there</dt><dd id="sSkipped">0</dd></div>
+      <div class="card"><dt>New folders</dt><dd id="sFolders">0</dd></div>
+      <div class="card"><dt>Failed</dt><dd id="sFailed">0</dd></div>
+    </dl>
+    <ul class="activity card" id="activity" hidden></ul>
   </main>
 
   <dialog id="picker">

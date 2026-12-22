@@ -175,8 +175,8 @@ class GDrive {
     });
   }
 
-  /** Resumable upload of a local file. Resumes from the last byte Google confirmed. */
-  async upload({ parentId, name, path, size, mimeType, modifiedAt }, { signal, onBytes } = {}) {
+  /** Resumable upload of a local file, or of `data` held in memory. Resumes from the last byte Google confirmed. */
+  async upload({ parentId, name, path, data, size = data?.length, mimeType, modifiedAt }, { signal, onBytes } = {}) {
     const metadata = { name, parents: [parentId] };
     if (modifiedAt) metadata.modifiedTime = new Date(modifiedAt * 1000).toISOString();
     const fields = 'supportsAllDrives=true&fields=id,size,md5Checksum';
@@ -184,10 +184,10 @@ class GDrive {
     // An empty file has nothing to upload: creating the entry is enough.
     if (size === 0) return this.call(`/drive/v3/files?${fields}`, { method: 'POST', body: metadata, signal, retry: false });
 
-    const handle = await fs.open(path, 'r');
+    const handle = data ? null : await fs.open(path, 'r');
     try {
       const session = await this.startSession(fields, metadata, size, mimeType, signal);
-      const buffer = Buffer.allocUnsafe(Math.min(this.chunkSize, size));
+      const buffer = data ? null : Buffer.allocUnsafe(Math.min(this.chunkSize, size));
       let offset = 0;
       let failures = 0;
       let askStatus = false;
@@ -198,10 +198,14 @@ class GDrive {
           if (askStatus) {
             response = await this.put(session, { 'Content-Range': `bytes */${size}` }, undefined, signal);
           } else {
-            const length = Math.min(buffer.length, size - offset);
-            const { bytesRead } = await handle.read(buffer, 0, length, offset);
-            if (bytesRead !== length) throw new ApiError('Google Drive', 0, 'localRead', 'temporary file changed during upload');
-            response = await this.put(session, { 'Content-Range': `bytes ${offset}-${offset + length - 1}/${size}` }, buffer.subarray(0, length), signal);
+            const length = Math.min(this.chunkSize, size - offset);
+            let chunk = data?.subarray(offset, offset + length);
+            if (!data) {
+              const { bytesRead } = await handle.read(buffer, 0, length, offset);
+              if (bytesRead !== length) throw new ApiError('Google Drive', 0, 'localRead', 'temporary file changed during upload');
+              chunk = buffer.subarray(0, length);
+            }
+            response = await this.put(session, { 'Content-Range': `bytes ${offset}-${offset + length - 1}/${size}` }, chunk, signal);
           }
         } catch (error) {
           throwIfAborted(signal);
@@ -232,7 +236,7 @@ class GDrive {
         askStatus = true;
       }
     } finally {
-      await handle.close();
+      await handle?.close();
     }
   }
 

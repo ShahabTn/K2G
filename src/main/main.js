@@ -1,7 +1,6 @@
 'use strict';
 
 const { app, BrowserWindow, ipcMain, shell, safeStorage, powerSaveBlocker, dialog, nativeTheme } = require('electron');
-const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { Store } = require('./store');
@@ -10,6 +9,7 @@ const { GDrive } = require('../core/gdrive');
 const { signIn } = require('../core/oauth');
 const { RateLimiter } = require('../core/http');
 const { syncFolders } = require('../core/sync');
+const { createRunLog } = require('../core/runlog');
 
 const LINKS = {
   kdriveTokens: 'https://manager.infomaniak.com/v3/ng/accounts/token/list',
@@ -28,6 +28,7 @@ if (test.userData) app.setPath('userData', test.userData);
 let window = null;
 let store = null;
 let run = null; // AbortController while copying
+let runDone = null; // settles when the run, including saving its log, is over
 let signingIn = null;
 
 // One limiter for the whole app, so browsing and copying share kDrive's allowance.
@@ -65,7 +66,7 @@ function publicState() {
       clientId: google.clientId || '',
       hasSecret: Boolean(store.open(google.clientSecret)),
     },
-    job: store.get('job') || { source: null, target: null, includeFolder: false },
+    job: { source: null, target: null, logs: null, includeFolder: false, ...store.get('job') },
     running: Boolean(run),
     version: app.getVersion(),
   };
@@ -107,33 +108,24 @@ async function browse(side, folderId) {
   return folders.sort((a, b) => a.name.localeCompare(b.name)).map(({ id, name }) => ({ id, name }));
 }
 
-const stamp = () => {
-  const now = new Date();
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
-};
-
 async function startRun(preview) {
   assertIdle();
   const job = store.get('job');
   if (!job?.source || !job?.target) throw new Error('Choose both folders first');
+  if (!job.logs) throw new Error('Choose a Google Drive folder for the logs first');
   const kdrive = makeKDrive();
   const gdrive = makeGDrive();
 
   const controller = new AbortController();
   run = controller;
+  let done;
+  runDone = new Promise((resolve) => { done = resolve; });
   const blocker = powerSaveBlocker.start('prevent-app-suspension');
-  const logs = path.join(app.getPath('userData'), 'logs');
-  let log = null;
+  const send = (event) => {
+    if (window && !window.isDestroyed()) window.webContents.send('run:event', event);
+  };
   try {
-    fs.mkdirSync(logs, { recursive: true });
-    log = fs.createWriteStream(path.join(logs, `${preview ? 'check' : 'copy'}-${stamp()}.log`));
-    log.on('error', () => {});
-    log.write(`K2G ${app.getVersion()} ${preview ? 'check (nothing is copied)' : 'copy'}\nFrom kDrive: ${job.source.path}\nTo Google Drive: ${job.target.path}\n\n`);
-
-    const send = (event) => {
-      if (window && !window.isDestroyed()) window.webContents.send('run:event', event);
-    };
+    const log = createRunLog({ version: app.getVersion(), preview, job });
     waitListener = (ms) => send({ type: 'waiting', ms });
 
     const result = await syncFolders({
@@ -145,22 +137,26 @@ async function startRun(preview) {
       preview,
       signal: controller.signal,
       onEvent: (event) => {
-        if (!['progress', 'scan'].includes(event.type)) {
-          const note = event.differs ? ' (size differs from kDrive; left as it is)' : event.message ? `: ${event.message}` : '';
-          log.write(`${event.type.toUpperCase().padEnd(8)} ${event.path}${note}\n`);
-        }
+        log.add(event);
         send(event);
       },
     });
-    const s = result.stats;
-    log.write(`\n${result.status.toUpperCase()}${result.message ? `: ${result.message}` : ''}\nfiles found ${s.filesFound}, ${preview ? 'to copy' : 'copied'} ${s.copied}, already there ${s.skipped}, failed ${s.failed}, new folders ${s.folders}\n`);
+
+    // No cancel signal here: a cancelled or failed run needs its log too.
+    send({ type: 'saving-log' });
+    let saved = { name: log.name };
+    try {
+      await gdrive.upload({ parentId: job.logs.id, name: log.name, data: Buffer.from(log.text(result)), mimeType: 'text/plain' });
+    } catch (error) {
+      saved = { error: error.message };
+    }
     // Sent on the same channel as the progress events, so it always arrives after them.
-    send({ type: 'finished', result });
+    send({ type: 'finished', result: { ...result, log: saved } });
   } finally {
-    log?.end();
     waitListener = null;
     powerSaveBlocker.stop(blocker);
     run = null;
+    done();
   }
 }
 
@@ -189,7 +185,7 @@ function registerHandlers() {
     const email = await makeGDrive({ clientId: id, clientSecret: secret, refreshToken }).account();
     const previous = store.get('google')?.email;
     store.set('google', { clientId: id, clientSecret: store.seal(secret), refreshToken: store.seal(refreshToken), email });
-    if (previous && previous !== email) store.set('job', { ...publicState().job, target: null });
+    if (previous && previous !== email) store.set('job', { ...publicState().job, target: null, logs: null });
     window?.focus();
     return publicState();
   });
@@ -200,7 +196,7 @@ function registerHandlers() {
     assertIdle();
     if (side === 'kdrive') store.set('kdrive', undefined);
     else store.set('google', undefined);
-    store.set('job', { ...publicState().job, [side === 'kdrive' ? 'source' : 'target']: null });
+    store.set('job', { ...publicState().job, ...(side === 'kdrive' ? { source: null } : { target: null, logs: null }) });
     return publicState();
   });
 
@@ -215,17 +211,17 @@ function registerHandlers() {
   handle('job:save', (job) => {
     assertIdle();
     const folder = (value) => (value ? { id: String(value.id), name: String(value.name), path: String(value.path) } : null);
-    store.set('job', { source: folder(job.source), target: folder(job.target), includeFolder: Boolean(job.includeFolder) });
+    store.set('job', { source: folder(job.source), target: folder(job.target), logs: folder(job.logs), includeFolder: Boolean(job.includeFolder) });
     return publicState();
   });
 
   handle('run:start', ({ preview }) => startRun(Boolean(preview)));
   handle('run:cancel', () => run?.abort());
 
-  handle('logs:open', async () => {
-    const logs = path.join(app.getPath('userData'), 'logs');
-    fs.mkdirSync(logs, { recursive: true });
-    await shell.openPath(logs);
+  handle('logs:open', () => {
+    const id = store.get('job')?.logs?.id;
+    if (!id) return undefined;
+    return shell.openExternal(id === 'root' ? 'https://drive.google.com/drive/my-drive' : `https://drive.google.com/drive/folders/${encodeURIComponent(id)}`);
   });
   handle('link:open', (name) => {
     if (LINKS[name]) return shell.openExternal(LINKS[name]);
@@ -235,9 +231,9 @@ function registerHandlers() {
 
 function createWindow() {
   window = new BrowserWindow({
-    width: 1080,
-    height: 760,
-    minWidth: 760,
+    width: 900,
+    height: 820,
+    minWidth: 640,
     minHeight: 560,
     backgroundColor: '#131416',
     title: 'K2G',
@@ -286,4 +282,11 @@ if (!app.requestSingleInstanceLock()) {
     app.on('activate', () => { if (!window) createWindow(); });
   });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+  // Quitting during a run: let it stop and save its log first.
+  app.on('will-quit', (event) => {
+    if (!run) return;
+    event.preventDefault();
+    run.abort();
+    runDone.then(() => app.quit());
+  });
 }
