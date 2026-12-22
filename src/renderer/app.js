@@ -5,6 +5,14 @@ const api = window.k2g;
 let state = null;
 let running = false;
 const editing = { kdrive: false, google: false };
+let view = 'accounts';
+
+const bothConnected = () => state.kdrive.connected && state.google.connected;
+
+function showView(name) {
+  view = name;
+  render();
+}
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -27,7 +35,12 @@ function render() {
     $(`${side}Badge`).classList.toggle('on', info.connected);
     $(`${side}Fields`).hidden = info.connected && !editing[side];
     $(`${side}Done`).hidden = !info.connected || editing[side];
+    $(`${side}Dot`).classList.toggle('on', info.connected);
   }
+  for (const name of ['copy', 'accounts']) $(`view-${name}`).hidden = view !== name;
+  document.querySelectorAll('[data-view]').forEach((button) => button.classList.toggle('on', button.dataset.view === view));
+  $('sideStatus').textContent = running ? 'Working…' : bothConnected() ? 'Ready' : 'Connect both drives';
+  $('sideStatus').classList.toggle('busy', running);
   $('kdriveWho').textContent = `kDrive ${kdrive.driveId}`;
   $('googleWho').textContent = google.email;
   if (!$('kdriveId').value) $('kdriveId').value = kdrive.driveId;
@@ -62,7 +75,9 @@ async function connect(side, work) {
   button.disabled = true;
   if (side === 'google') $('googleCancel').hidden = false;
   try {
+    const wasReady = bothConnected();
     state = await work();
+    if (!wasReady && bothConnected()) view = 'copy';
     editing[side] = false;
     $(side === 'kdrive' ? 'kdriveToken' : 'clientSecret').value = '';
   } catch (error) {
@@ -100,6 +115,8 @@ document.querySelectorAll('[data-disconnect]').forEach((button) => button.addEve
   render();
 }));
 document.querySelectorAll('[data-link]').forEach((button) => button.addEventListener('click', () => api.openLink(button.dataset.link)));
+
+document.querySelectorAll('[data-view]').forEach((button) => button.addEventListener('click', () => showView(button.dataset.view)));
 
 // ---------- folder picker ----------
 
@@ -282,5 +299,6 @@ $('openLogs').addEventListener('click', () => api.openLogs());
 api.state().then((value) => {
   state = value;
   running = value.running;
+  view = bothConnected() ? 'copy' : 'accounts';
   render();
 });

@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, shell, safeStorage, powerSaveBlocker, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, safeStorage, powerSaveBlocker, dialog, nativeTheme } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -14,7 +14,6 @@ const { syncFolders } = require('../core/sync');
 const LINKS = {
   kdriveTokens: 'https://manager.infomaniak.com/v3/ng/accounts/token/list',
   googleConsole: 'https://console.cloud.google.com/auth/clients',
-  guide: 'https://github.com/ShahabTn/K2G#readme',
 };
 const PAGE = path.join(__dirname, '..', 'renderer', 'index.html');
 
@@ -236,10 +235,11 @@ function registerHandlers() {
 
 function createWindow() {
   window = new BrowserWindow({
-    width: 880,
-    height: 820,
-    minWidth: 640,
+    width: 1080,
+    height: 760,
+    minWidth: 760,
     minHeight: 560,
+    backgroundColor: '#131416',
     title: 'K2G',
     autoHideMenuBar: true,
     webPreferences: {
@@ -279,6 +279,7 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
   app.whenReady().then(() => {
+    nativeTheme.themeSource = 'dark';
     store = new Store(app.getPath('userData'), safeStorage, { allowPlain: !app.isPackaged });
     registerHandlers();
     createWindow();

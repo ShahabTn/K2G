@@ -2,22 +2,88 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>K2G</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header>
-    <img src="logo.png" alt="" width="40" height="40">
-    <h1>K2G</h1>
-    <span class="sub">kDrive → Google Drive</span>
-    <button class="link" data-link="guide">Setup guide</button>
-  </header>
+  <aside class="side">
+    <div class="side-scroll">
+      <div class="brand">
+        <img src="logo.png" alt="" width="52" height="52">
+        <div class="brand-txt"><b>K2G</b><span>kDrive → Google Drive</span></div>
+      </div>
+
+      <nav class="sec">
+        <div class="sec-head">MENU</div>
+        <button type="button" class="nav" data-view="copy"><span class="ic">⇄</span>Copy</button>
+        <button type="button" class="nav" data-view="accounts"><span class="ic">🔑</span>Accounts</button>
+      </nav>
+
+      <div class="sec">
+        <div class="sec-head">CONNECTIONS</div>
+        <div class="conn"><span class="dot" id="kdriveDot"></span>kDrive</div>
+        <div class="conn"><span class="dot" id="googleDot"></span>Google Drive</div>
+      </div>
+    </div>
+
+    <div class="side-foot">
+      <div class="side-status" id="sideStatus"></div>
+      <button type="button" class="btn" id="openLogs">Open logs</button>
+    </div>
+  </aside>
 
   <main>
-    <section>
-      <h2>1. Connect</h2>
+    <section id="view-copy" class="view">
+      <div class="head">
+        <div>
+          <h1>Copy</h1>
+          <div class="sub">A file that already exists in the same place in Google Drive is left as it is.</div>
+        </div>
+        <div class="row">
+          <button type="button" class="btn" id="preview">Check first</button>
+          <button type="button" class="btn" id="cancel" hidden>Cancel</button>
+          <button type="button" class="btn primary" id="copy">▶ Copy now</button>
+        </div>
+      </div>
+
+      <h2>Folders</h2>
+      <div class="grid">
+        <div class="card folder">
+          <span class="label">From · kDrive</span>
+          <span class="path" id="sourcePath">No folder chosen</span>
+          <button type="button" class="btn" id="pickSource">Choose…</button>
+        </div>
+        <div class="card folder">
+          <span class="label">To · Google Drive</span>
+          <span class="path" id="targetPath">No folder chosen</span>
+          <button type="button" class="btn" id="pickTarget">Choose…</button>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="includeFolder">
+        <span>Also create the kDrive folder itself inside the Google folder</span></label>
+      <p class="hint" id="resultHint"></p>
+
+      <p class="status" id="status" role="status"></p>
+      <progress id="bar" max="1" value="0" hidden></progress>
+      <dl class="stats" id="stats" hidden>
+        <div class="card"><dt id="copiedLabel">Copied</dt><dd id="sCopied">0</dd></div>
+        <div class="card"><dt>Already there</dt><dd id="sSkipped">0</dd></div>
+        <div class="card"><dt>New folders</dt><dd id="sFolders">0</dd></div>
+        <div class="card"><dt>Failed</dt><dd id="sFailed">0</dd></div>
+      </dl>
+      <ul class="activity card" id="activity" hidden></ul>
+    </section>
+
+    <section id="view-accounts" class="view" hidden>
+      <div class="head">
+        <div>
+          <h1>Accounts</h1>
+          <div class="sub">Your tokens stay on this computer, encrypted.</div>
+        </div>
+      </div>
+
       <div class="grid">
         <form class="card" id="kdriveForm">
           <h3>kDrive <span class="badge" id="kdriveBadge">Not connected</span></h3>
@@ -29,7 +95,7 @@
               <input id="kdriveId" type="text" autocomplete="off" spellcheck="false">
             </label>
             <div class="row">
-              <button type="submit" id="kdriveConnect">Connect</button>
+              <button type="submit" class="btn primary" id="kdriveConnect">Connect</button>
               <button type="button" class="link" data-link="kdriveTokens">Create a token</button>
             </div>
           </div>
@@ -51,8 +117,8 @@
               <input id="clientSecret" type="password" autocomplete="off" spellcheck="false">
             </label>
             <div class="row">
-              <button type="submit" id="googleConnect">Sign in with Google</button>
-              <button type="button" id="googleCancel" hidden>Cancel</button>
+              <button type="submit" class="btn primary" id="googleConnect">Sign in with Google</button>
+              <button type="button" class="btn" id="googleCancel" hidden>Cancel</button>
               <button type="button" class="link" data-link="googleConsole">Google Cloud console</button>
             </div>
           </div>
@@ -65,47 +131,6 @@
         </form>
       </div>
     </section>
-
-    <section>
-      <h2>2. Folders</h2>
-      <div class="card">
-        <div class="folder">
-          <span class="label">From (kDrive)</span>
-          <span class="path" id="sourcePath">No folder chosen</span>
-          <button type="button" id="pickSource">Choose…</button>
-        </div>
-        <div class="folder">
-          <span class="label">To (Google Drive)</span>
-          <span class="path" id="targetPath">No folder chosen</span>
-          <button type="button" id="pickTarget">Choose…</button>
-        </div>
-        <label class="check"><input type="checkbox" id="includeFolder">
-          <span>Also create the kDrive folder itself inside the Google folder</span></label>
-        <p class="hint" id="resultHint"></p>
-      </div>
-    </section>
-
-    <section>
-      <h2>3. Copy</h2>
-      <div class="card">
-        <p class="hint">Files and folders keep their exact names. A file that already exists in the same place in Google Drive is left as it is.</p>
-        <div class="row">
-          <button type="button" class="primary" id="copy">Copy now</button>
-          <button type="button" id="preview">Check first</button>
-          <button type="button" id="cancel" hidden>Cancel</button>
-          <button type="button" class="link" id="openLogs">Open logs</button>
-        </div>
-        <p class="status" id="status" role="status"></p>
-        <progress id="bar" max="1" value="0" hidden></progress>
-        <dl class="stats" id="stats" hidden>
-          <div><dt id="copiedLabel">Copied</dt><dd id="sCopied">0</dd></div>
-          <div><dt>Already there</dt><dd id="sSkipped">0</dd></div>
-          <div><dt>New folders</dt><dd id="sFolders">0</dd></div>
-          <div><dt>Failed</dt><dd id="sFailed">0</dd></div>
-        </dl>
-        <ul class="activity" id="activity" hidden></ul>
-      </div>
-    </section>
   </main>
 
   <dialog id="picker">
@@ -115,11 +140,11 @@
     <p class="error" id="pickerError" role="alert"></p>
     <form class="row" id="newFolderForm" hidden>
       <input id="newFolderName" type="text" placeholder="New folder name" autocomplete="off">
-      <button type="submit">Create folder</button>
+      <button type="submit" class="btn">Create folder</button>
     </form>
     <div class="row end">
-      <button type="button" id="pickerClose">Cancel</button>
-      <button type="button" class="primary" id="pickerSelect">Use this folder</button>
+      <button type="button" class="btn" id="pickerClose">Cancel</button>
+      <button type="button" class="btn primary" id="pickerSelect">Use this folder</button>
     </div>
   </dialog>
 

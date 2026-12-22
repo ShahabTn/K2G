@@ -24,7 +24,7 @@ The app is not signed with a paid Apple or Microsoft certificate, so the first s
 
 1. Open [Infomaniak Manager → API tokens](https://manager.infomaniak.com/v3/ng/accounts/token/list) and create a token with the **drive** scope. If the token has an expiry date, you will need a new one after that date.
 2. Find your **kDrive ID**: open kDrive in the browser. In an address like `.../kdrive/app/drive/123456/files/...` it is `123456`. You can paste the whole address into K2G.
-3. In K2G, paste both and click **Connect**.
+3. In K2G, open **Accounts**, paste both and click **Connect**.
 
 ### Google Drive
 
@@ -35,7 +35,7 @@ Google has no simple copy-paste token, so you create your own "app key" once (fr
 3. Open **Google Auth Platform**. Under **Branding** enter an app name and your email. Under **Audience** choose **External** (or **Internal** if you have Google Workspace and only use your own organisation).
 4. **Important for External:** under **Audience** click **Publish app**, so the status is **In production**. While it says *Testing*, Google ends the sign-in after **7 days** and a weekly run would fail every time.
 5. Under **Clients** choose **Create client → Desktop app**. Copy the **Client ID** and **Client secret** (the secret may be shown only once).
-6. In K2G, paste both and click **Sign in with Google**. Your browser opens. Because this is your own unverified app, Google shows a warning: choose **Advanced → Go to K2G**, and allow Drive access.
+6. In K2G under **Accounts**, paste both and click **Sign in with Google**. Your browser opens. Because this is your own unverified app, Google shows a warning: choose **Advanced → Go to K2G**, and allow Drive access.
 
 ## Weekly use
 
