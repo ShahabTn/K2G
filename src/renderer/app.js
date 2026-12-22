@@ -221,6 +221,24 @@ function addActivity(text, className) {
   if (stick) list.scrollTop = list.scrollHeight;
 }
 
+function showOverall({ percent, files, totalFiles, bytes, totalBytes }) {
+  planned = true;
+  $('overall').hidden = false;
+  $('percent').textContent = `${percent}%`;
+  $('bar').value = percent;
+  $('overallText').textContent = totalFiles
+    ? `${files} of ${totalFiles} files · ${formatBytes(bytes)} of ${formatBytes(totalBytes)}`
+    : 'Nothing new to copy';
+}
+
+// While the folders are being read the total is not known yet, so the bar just moves.
+function showScanning(found) {
+  $('overall').hidden = false;
+  $('percent').textContent = '';
+  $('bar').removeAttribute('value');
+  $('overallText').textContent = `Looking through the folders… ${found} file(s) to copy so far`;
+}
+
 function showStats(stats) {
   $('stats').hidden = false;
   $('sCopied').textContent = stats.copied;
@@ -230,6 +248,7 @@ function showStats(stats) {
 }
 
 let finish = null; // resolves the running start()
+let planned = false; // true once the total is known
 
 api.onEvent((event) => {
   if (event.type === 'finished') {
@@ -237,7 +256,6 @@ api.onEvent((event) => {
     return;
   }
   if (event.type === 'saving-log') {
-    $('bar').hidden = true;
     showStatus('Saving the log to Google Drive…');
     return;
   }
@@ -246,12 +264,14 @@ api.onEvent((event) => {
     return;
   }
   showStats(event.stats);
-  if (event.type === 'scan') showStatus(`Looking in ${event.path}`);
+  if (event.overall) showOverall(event.overall);
+  if (event.type === 'scan') {
+    showScanning(event.found);
+    showStatus(`Looking in ${event.path}`);
+  }
   if (event.type === 'progress') {
     const known = event.total > 0;
     showStatus(`${event.phase === 'download' ? 'Downloading' : 'Uploading'} ${event.path} — ${formatBytes(event.done)}${known ? ` of ${formatBytes(event.total)}` : ''}`);
-    $('bar').hidden = !known;
-    if (known) $('bar').value = event.done / event.total;
   }
   if (event.type === 'copied') addActivity(`Copied  ${event.path}`);
   if (event.type === 'planned') addActivity(`Would copy  ${event.path}`);
@@ -267,6 +287,8 @@ async function start(preview) {
   $('copiedLabel').textContent = preview ? 'To copy' : 'Copied';
   showStats({ copied: 0, skipped: 0, folders: 0, failed: 0 });
   showStatus('Starting…');
+  planned = false;
+  showScanning(0);
   render();
   try {
     const finished = new Promise((resolve) => { finish = resolve; });
@@ -285,7 +307,8 @@ async function start(preview) {
   } finally {
     finish = null;
     running = false;
-    $('bar').hidden = true;
+    // A check, or a run that stopped before the total was known, has no percentage to show.
+    $('overall').hidden = !planned;
     render();
   }
 }

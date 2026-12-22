@@ -15,7 +15,7 @@ function createRunLog({ version, preview, job, now = new Date() }) {
   return {
     name: `K2G ${day} ${time} ${preview ? 'check' : 'copy'}.txt`,
     add(event) {
-      if (['progress', 'scan'].includes(event.type)) return;
+      if (['progress', 'scan', 'plan'].includes(event.type)) return;
       const note = event.differs ? ' (size differs from kDrive; left as it is)' : event.message ? `: ${event.message}` : '';
       lines.push(`${event.type.toUpperCase().padEnd(8)} ${event.path}${note}`);
     },

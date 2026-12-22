@@ -95,8 +95,11 @@
       <span class="note">A file that already exists in Google Drive is left as it is.</span>
     </div>
 
+    <div class="card overall" id="overall" hidden>
+      <div class="row"><b id="percent"></b><span class="note" id="overallText"></span></div>
+      <progress id="bar" max="100" value="0" aria-label="Overall progress"></progress>
+    </div>
     <p class="status" id="status" role="status"></p>
-    <progress id="bar" max="1" value="0" hidden></progress>
     <dl class="stats" id="stats" hidden>
       <div class="card"><dt id="copiedLabel">Copied</dt><dd id="sCopied">0</dd></div>
       <div class="card"><dt>Already there</dt><dd id="sSkipped">0</dd></div>

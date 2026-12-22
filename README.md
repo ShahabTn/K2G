@@ -41,7 +41,7 @@ Google has no simple copy-paste token, so you create your own "app key" once (fr
 
 1. Open K2G. Your connections and folders are remembered.
 2. Optionally click **Check first** to see what would be copied, without changing anything.
-3. Click **Copy now** and leave the app open until it says **Done**.
+3. Click **Copy now** and leave the app open until it says **Done**. K2G first looks through all the folders, then shows one overall percentage while it copies.
 
 Every run (including **Check first**) saves a text report in the Google Drive log folder you chose. **Open in Drive** shows that folder. K2G keeps no log files on your computer. If the report cannot be uploaded, for example with no internet, K2G says so on screen.
 

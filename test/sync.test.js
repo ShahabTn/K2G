@@ -198,6 +198,41 @@ test('the run log names the run and lists what happened', () => {
   assert.doesNotMatch(text, /SCAN/);
 });
 
+test('the overall percentage counts every missing file and ends at 100', async (t) => {
+  const { mock, source, target, run } = await setup(t);
+  const sub = mock.addK(source, 'sub');
+  mock.addK(source, 'a.txt', 'aaaa');
+  mock.addK(sub, 'b.txt', 'bb');
+  mock.addK(sub, 'c.txt', 'cc');
+  mock.addG(target, 'a.txt', 'aaaa');
+  const seen = [];
+  await run({ onEvent: (e) => { if (e.overall) seen.push(e.overall); } });
+  assert.deepEqual([seen[0].percent, seen[0].files, seen[0].totalFiles, seen[0].totalBytes], [0, 0, 2, 4]);
+  const percents = seen.map((o) => o.percent);
+  assert.deepEqual(percents, [...percents].sort((a, b) => a - b));
+  assert.deepEqual([percents.at(-1), seen.at(-1).files, seen.at(-1).bytes], [100, 2, 4]);
+
+  // Nothing left to do is 100 % straight away.
+  const again = [];
+  await run({ onEvent: (e) => { if (e.overall) again.push(e.overall); } });
+  assert.deepEqual([again.length, again[0].percent, again[0].totalFiles], [1, 100, 0]);
+});
+
+test('a folder that cannot be created is one failure and the run carries on', async (t) => {
+  const { mock, source, target, run } = await setup(t);
+  const sub = mock.addK(source, 'sub');
+  mock.addK(mock.addK(sub, 'deeper'), 'x.txt', 'x');
+  mock.addK(source, 'ok.txt', 'ok');
+  mock.fail((m, u) => m === 'POST' && u.pathname === '/drive/v3/files', (req, res) => {
+    res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { message: 'no' } }));
+  });
+  let last;
+  const result = await run({ onEvent: (e) => { if (e.overall) last = e.overall; } });
+  assert.deepEqual([result.status, result.stats.copied, result.stats.failed], ['done', 1, 1]);
+  assert.deepEqual(Object.keys(mock.tree(target)), ['ok.txt']);
+  assert.equal(last.files, 1);
+});
+
 test('rate limiter spaces calls out', async () => {
   const limiter = new RateLimiter(3, 200);
   const started = Date.now();
