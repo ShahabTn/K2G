@@ -1,0 +1,206 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const { startMock } = require('./mock');
+const { KDrive, parseDriveId } = require('../src/core/kdrive');
+const { GDrive } = require('../src/core/gdrive');
+const { RateLimiter } = require('../src/core/http');
+const { syncFolders } = require('../src/core/sync');
+const { signIn } = require('../src/core/oauth');
+
+const CHUNK = 256 * 1024;
+
+async function setup(t) {
+  const mock = await startMock();
+  t.after(() => mock.close());
+  const kdrive = new KDrive({ token: 'ktoken', driveId: '42', baseUrl: mock.url, limiter: new RateLimiter(10000, 1000), retryBase: 5 });
+  const gdrive = new GDrive({ clientId: 'c', clientSecret: 's', refreshToken: 'r', baseUrl: mock.url, tokenUrl: `${mock.url}/token`, retryBase: 5, chunkSize: CHUNK });
+  const source = mock.addK('1', 'Folder A');
+  const target = mock.addG('root', 'Folder B');
+  const events = [];
+  const run = (extra) => syncFolders({ kdrive, gdrive, sourceId: source, targetId: target, onEvent: (e) => events.push(e), ...extra });
+  return { mock, kdrive, gdrive, source, target, events, run };
+}
+
+const BIG = 'x'.repeat(CHUNK * 3 + 1234);
+
+test('copies the tree with exact names, then skips everything on the next run', async (t) => {
+  const { mock, source, target, run } = await setup(t);
+  mock.addK(source, "  Ali's \\ report (final) .pdf", 'one');
+  mock.addK(source, 'فاکتور ۱۴۰۵.txt', 'two');
+  mock.addK(source, 'empty.txt', '');
+  mock.addK(source, 'big.bin', BIG);
+  const sub = mock.addK(source, "Müller & Co's files");
+  mock.addK(sub, 'a.txt', 'a');
+  mock.addK(mock.addK(sub, 'deeper'), 'b.txt', 'b');
+  mock.addK(source, 'empty folder');
+
+  const first = await run();
+  assert.equal(first.status, 'done', first.message);
+  assert.deepEqual([first.stats.copied, first.stats.skipped, first.stats.failed, first.stats.folders], [6, 0, 0, 3]);
+  const expected = {
+    "  Ali's \\ report (final) .pdf": 'one',
+    [Buffer.from('فاکتور ۱۴۰۵.txt').toString()]: Buffer.from('two').toString(),
+    'empty.txt': '',
+    'big.bin': BIG,
+    "Müller & Co's files/": null,
+    "Müller & Co's files/a.txt": 'a',
+    "Müller & Co's files/deeper/": null,
+    "Müller & Co's files/deeper/b.txt": 'b',
+    'empty folder/': null,
+  };
+  assert.deepEqual(mock.tree(target), expected);
+
+  const count = mock.g.size;
+  const second = await run();
+  assert.deepEqual([second.status, second.stats.copied, second.stats.skipped, second.stats.folders], ['done', 0, 6, 0]);
+  assert.equal(mock.g.size, count);
+});
+
+test('leaves existing files alone, even when they differ, and adds only what is new', async (t) => {
+  const { mock, source, target, run } = await setup(t);
+  mock.addK(source, 'keep.txt', 'new version from kDrive');
+  mock.addK(source, 'fresh.txt', 'fresh');
+  mock.addK(source, 'Résumé.txt'.normalize('NFD'), 'same');
+  const kept = mock.addG(target, 'keep.txt', 'old');
+  mock.addG(target, 'Résumé.txt'.normalize('NFC'), 'same');
+  mock.addG(target, 'only in google.txt', 'mine');
+
+  const result = await run();
+  assert.deepEqual([result.stats.copied, result.stats.skipped, result.stats.differing], [1, 2, 1]);
+  assert.equal(mock.g.get(kept).content.toString(), 'old');
+  assert.equal(mock.tree(target)['only in google.txt'], 'mine');
+});
+
+test('check mode reports but creates nothing', async (t) => {
+  const { mock, source, run, events } = await setup(t);
+  mock.addK(mock.addK(source, 'sub'), 'a.txt', 'abc');
+  const count = mock.g.size;
+  const result = await run({ preview: true, wrapName: 'Folder A' });
+  assert.deepEqual([result.status, result.stats.copied, result.stats.bytes, result.stats.folders], ['done', 1, 3, 2]);
+  assert.equal(mock.g.size, count);
+  assert.ok(events.some((e) => e.type === 'planned' && e.path === 'sub/a.txt'));
+});
+
+test('can create the source folder itself inside the target, once', async (t) => {
+  const { mock, source, target, run } = await setup(t);
+  mock.addK(source, 'a.txt', 'a');
+  await run({ wrapName: 'Folder A' });
+  await run({ wrapName: 'Folder A' });
+  assert.deepEqual(mock.tree(target), { 'Folder A/': null, 'Folder A/a.txt': 'a' });
+});
+
+test('resumes an upload after a server error and a partly accepted chunk', async (t) => {
+  const { mock, source, target, run } = await setup(t);
+  mock.addK(source, 'big.bin', BIG);
+  const chunk = (method, url) => method === 'PUT' && url.pathname.startsWith('/session/');
+  mock.fail(chunk, (req, res) => { res.writeHead(503).end(); });
+  mock.fail(chunk, (req, res, body) => { // status query: nothing yet
+    res.writeHead(308).end();
+  });
+  mock.fail(chunk, (req, res, body) => { // keeps only half of the chunk
+    const session = mock.sessions.get(req.url.split('/').pop());
+    session.data = Buffer.concat([session.data, body.subarray(0, CHUNK / 2)]);
+    res.writeHead(308, { Range: `bytes=0-${session.data.length - 1}` }).end();
+  });
+  const result = await run();
+  assert.equal(result.stats.copied, 1, result.message);
+  assert.equal(mock.tree(target)['big.bin'], BIG);
+});
+
+test('retries rate limits and broken downloads', async (t) => {
+  const { mock, source, target, run } = await setup(t);
+  mock.addK(source, 'a.txt', 'abcdef');
+  mock.fail((m, u) => u.pathname.endsWith('/files') && u.pathname.startsWith('/3/'), (req, res) => { res.writeHead(429).end('{}'); });
+  mock.fail((m, u) => u.pathname.endsWith('/download'), (req, res) => {
+    res.writeHead(200, { 'Content-Length': 6 });
+    res.write('abc');
+    setTimeout(() => res.destroy(), 10);
+  });
+  const result = await run();
+  assert.equal(result.stats.copied, 1, result.message);
+  assert.equal(mock.tree(target)['a.txt'], 'abcdef');
+});
+
+test('one bad file does not stop the others and is retried next time', async (t) => {
+  const { mock, source, target, run } = await setup(t);
+  const bad = mock.addK(source, 'bad.txt', 'bad');
+  mock.addK(source, 'good.txt', 'good');
+  mock.fail((m, u) => u.pathname.endsWith(`/${bad}/download`), (req, res) => { res.writeHead(404, { 'Content-Type': 'application/json' }).end('{}'); });
+  const first = await run();
+  assert.deepEqual([first.stats.copied, first.stats.failed], [1, 1]);
+  const second = await run();
+  assert.deepEqual([second.stats.copied, second.stats.skipped, second.stats.failed], [1, 1, 0]);
+});
+
+test('a damaged upload is removed so it is not skipped forever', async (t) => {
+  const { mock, source, target, run } = await setup(t);
+  mock.addK(source, 'a.txt', 'abc');
+  const broken = mock.addG('root', 'scratch', 'zzz');
+  mock.fail((m, u) => u.pathname.startsWith('/session/'), (req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id: broken, md5Checksum: '0'.repeat(32) }));
+  });
+  const result = await run();
+  assert.equal(result.stats.failed, 1);
+  assert.equal(mock.g.get(broken).trashed, true);
+  assert.equal((await run()).stats.copied, 1);
+});
+
+test('a full Google Drive stops the run with a clear message', async (t) => {
+  const { mock, source, run } = await setup(t);
+  mock.addK(source, 'a.txt', 'a');
+  mock.addK(source, 'b.txt', 'b');
+  mock.fail((m, u) => u.pathname === '/upload/drive/v3/files', (req, res) => {
+    res.writeHead(403, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { message: 'The user has exceeded their Drive storage quota', errors: [{ reason: 'storageQuotaExceeded' }] } }));
+  }, 5);
+  const result = await run();
+  assert.equal(result.status, 'error');
+  assert.match(result.message, /quota/);
+});
+
+test('cancel stops the run and leaves no temporary folder', async (t) => {
+  const { mock, source, run } = await setup(t);
+  mock.addK(source, 'a.txt', 'a');
+  mock.addK(source, 'b.txt', 'b');
+  const before = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('k2g-')).length;
+  const controller = new AbortController();
+  const result = await run({ signal: controller.signal, onEvent: (e) => { if (e.type === 'copied') controller.abort(); } });
+  assert.deepEqual([result.status, result.stats.copied], ['cancelled', 1]);
+  assert.equal(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('k2g-')).length, before);
+});
+
+test('wrong kDrive token gives a readable error', async (t) => {
+  const { mock } = await setup(t);
+  const bad = new KDrive({ token: 'nope', driveId: '42', baseUrl: mock.url });
+  await assert.rejects(bad.list('1'), /token is wrong or expired/);
+});
+
+test('rate limiter spaces calls out', async () => {
+  const limiter = new RateLimiter(3, 200);
+  const started = Date.now();
+  for (let i = 0; i < 7; i++) await limiter.take();
+  assert.ok(Date.now() - started >= 390);
+});
+
+test('drive ID can be a number or a web address', () => {
+  assert.equal(parseDriveId('123456'), '123456');
+  assert.equal(parseDriveId('https://ksuite.infomaniak.com/34567/kdrive/app/drive/123456/files/5'), '123456');
+  assert.equal(parseDriveId('my drive'), '');
+});
+
+test('Google sign-in returns the refresh token and ignores stray requests', async (t) => {
+  const { mock } = await setup(t);
+  const token = await signIn({
+    clientId: 'c', clientSecret: 's', tokenUrl: `${mock.url}/token`,
+    openBrowser: async (address) => {
+      const url = new URL(address);
+      const redirect = url.searchParams.get('redirect_uri');
+      assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
+      assert.equal((await fetch(`${redirect}/?code=evil&state=wrong`)).status, 404);
+      await fetch(`${redirect}/?code=abc&state=${url.searchParams.get('state')}`);
+    },
+  });
+  assert.equal(token, 'refresh');
+});
