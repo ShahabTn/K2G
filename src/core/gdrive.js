@@ -1,5 +1,6 @@
 'use strict';
-// Google Drive API v3. K2G only reads and creates; it never renames or overwrites.
+// Google Drive API v3. THE RULE: K2G only reads and adds. It never deletes, trashes,
+// moves, renames or overwrites anything. Do not add a call that can.
 
 const fs = require('node:fs/promises');
 const { ApiError, backoff, sleep, throwIfAborted, withTimeout } = require('./http');
@@ -56,6 +57,8 @@ class GDrive {
 
   /** JSON call with retries. `retry: false` for calls that are not safe to repeat blindly. */
   async call(path, { method = 'GET', body, signal, retry = true } = {}) {
+    // DELETE, PATCH and PUT are how Drive removes or changes things, so they are refused here.
+    if (method !== 'GET' && method !== 'POST') throw new Error(`K2G only reads and adds: ${method} is not allowed`);
     let refreshed = false;
     for (let attempt = 0; ; attempt++) {
       throwIfAborted(signal);
@@ -165,14 +168,6 @@ class GDrive {
       const existing = (await this.listFolders(parentId, { signal })).find((folder) => folder.name === name);
       return existing ? existing.id : (await create()).id;
     }
-  }
-
-  async trash(fileId, { signal } = {}) {
-    await this.call(`/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id`, {
-      method: 'PATCH',
-      body: { trashed: true },
-      signal,
-    });
   }
 
   /** Resumable upload of a local file, or of `data` held in memory. Resumes from the last byte Google confirmed. */

@@ -244,7 +244,17 @@ function showStats(stats) {
   $('sCopied').textContent = stats.copied;
   $('sSkipped').textContent = stats.skipped;
   $('sFolders').textContent = stats.folders;
+  $('sMismatch').textContent = (stats.differing || 0) + (stats.damaged || 0);
   $('sFailed').textContent = stats.failed;
+}
+
+const ATTENTION_SHOWN = 500;
+
+function addAttention(path, text) {
+  const list = $('attentionList');
+  $('attention').hidden = false;
+  if (list.children.length < ATTENTION_SHOWN) list.append(element('li', `${path}\n${text}`));
+  else if (list.children.length === ATTENTION_SHOWN) list.append(element('li', 'There are more: the log in Google Drive lists all of them.'));
 }
 
 let finish = null; // resolves the running start()
@@ -276,7 +286,9 @@ api.onEvent((event) => {
   if (event.type === 'copied') addActivity(`Copied  ${event.path}`);
   if (event.type === 'planned') addActivity(`Would copy  ${event.path}`);
   if (event.type === 'folder') addActivity(`New folder  ${event.path}`);
-  if (event.type === 'skipped') addActivity(`Already there  ${event.path}${event.differs ? ' (different size, left as it is)' : ''}`, 'skipped');
+  if (event.type === 'skipped') addActivity(`Already there  ${event.path}`, 'skipped');
+  if (event.type === 'damaged') addActivity(`Does not match  ${event.path}`, 'failed');
+  if (event.attention) addAttention(event.path, event.attention);
   if (event.type === 'failed') addActivity(`Failed  ${event.path}: ${event.message}`, 'failed');
 });
 
@@ -284,6 +296,8 @@ async function start(preview) {
   running = true;
   $('activity').replaceChildren();
   $('activity').hidden = true;
+  $('attentionList').replaceChildren();
+  $('attention').hidden = true;
   $('copiedLabel').textContent = preview ? 'To copy' : 'Copied';
   showStats({ copied: 0, skipped: 0, folders: 0, failed: 0 });
   showStatus('Starting…');
@@ -295,12 +309,14 @@ async function start(preview) {
     await api.start({ preview }); // rejects if the run could not start
     const { status, message, stats, log } = await finished;
     showStats(stats);
-    const differing = stats.differing ? ` ${stats.differing} existing file(s) differ in size from kDrive and were left as they are.` : '';
+    // Everything that is listed under "Needs your attention".
+    const open = stats.differing + stats.damaged + stats.failed;
+    const note = open ? ` ${open} item(s) need your attention, listed below.` : '';
     if (status === 'error') showStatus(`Stopped: ${message}`, true);
-    else if (status === 'cancelled') showStatus('Cancelled. The next run continues with what is left.');
-    else if (preview) showStatus(`Check finished. ${stats.copied} file(s), ${formatBytes(stats.bytes)}, would be copied. Nothing was changed.${differing}`);
-    else if (stats.failed) showStatus(`Finished, but ${stats.failed} item(s) failed. Run again to retry them.${differing}`, true);
-    else showStatus(`Done. ${stats.copied} file(s) copied (${formatBytes(stats.bytes)}), ${stats.skipped} already there.${differing}`);
+    else if (status === 'cancelled') showStatus(`Cancelled. The next run continues with what is left.${note}`);
+    else if (preview) showStatus(`Check finished. ${stats.copied} file(s), ${formatBytes(stats.bytes)}, would be copied. Nothing was changed.${note}`);
+    else if (stats.failed || stats.damaged) showStatus(`Finished, but not everything was copied correctly. ${stats.copied} file(s) copied.${note}`, true);
+    else showStatus(`Done. ${stats.copied} file(s) copied (${formatBytes(stats.bytes)}), ${stats.skipped} already there.${note}`);
     if (log.error) showStatus(`${$('status').textContent}\nThe log could not be saved to Google Drive: ${log.error}`, true);
   } catch (error) {
     showStatus(error.message, true);

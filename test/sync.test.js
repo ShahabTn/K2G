@@ -53,6 +53,7 @@ test('copies the tree with exact names, then skips everything on the next run', 
     'empty folder/': null,
   };
   assert.deepEqual(mock.tree(target), expected);
+  assertOnlyReadAndAdd(mock);
 
   const count = mock.g.size;
   const second = await run();
@@ -136,17 +137,49 @@ test('one bad file does not stop the others and is retried next time', async (t)
   assert.deepEqual([second.stats.copied, second.stats.skipped, second.stats.failed], [1, 1, 0]);
 });
 
-test('a damaged upload is removed so it is not skipped forever', async (t) => {
-  const { mock, source, target, run } = await setup(t);
+// The rule: nothing on either drive is ever removed or changed, whatever goes wrong.
+function assertOnlyReadAndAdd(mock) {
+  assert.ok(mock.log.length > 0);
+  for (const request of mock.log) assert.match(request, /^(GET |POST |PUT \/session\/)/);
+  assert.ok(mock.log.filter((r) => / \/[23]\/drive\//.test(r)).every((r) => r.startsWith('GET ')), 'kDrive is only read');
+  assert.ok([...mock.g.values()].every((file) => !file.trashed));
+}
+
+test('a damaged upload is kept and reported, never removed', async (t) => {
+  const { mock, source, target, events, run } = await setup(t);
   mock.addK(source, 'a.txt', 'abc');
   const broken = mock.addG('root', 'scratch', 'zzz');
   mock.fail((m, u) => u.pathname.startsWith('/session/'), (req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id: broken, md5Checksum: '0'.repeat(32) }));
   });
   const result = await run();
-  assert.equal(result.stats.failed, 1);
-  assert.equal(mock.g.get(broken).trashed, true);
-  assert.equal((await run()).stats.copied, 1);
+  assert.deepEqual([result.stats.copied, result.stats.damaged, result.stats.failed], [0, 1, 0]);
+  assert.match(events.find((e) => e.type === 'damaged').attention, /remove that copy yourself/);
+  assertOnlyReadAndAdd(mock);
+});
+
+test('a file that does not match is left on both sides and reported with its sizes', async (t) => {
+  const { mock, source, target, events, run } = await setup(t);
+  mock.addK(source, 'a.txt', 'new and longer');
+  mock.addG(target, 'a.txt', 'old');
+  mock.addG(target, 'only in google.txt', 'keep me');
+  for (const preview of [true, false]) {
+    events.length = 0;
+    const result = await run({ preview });
+    assert.deepEqual([result.stats.copied, result.stats.differing], [0, 1]);
+    assert.equal(events.find((e) => e.type === 'skipped').attention, 'Different size: kDrive 14 bytes, Google Drive 3 bytes. Both are left as they are.');
+  }
+  assert.deepEqual(mock.tree(target), { 'a.txt': 'old', 'only in google.txt': 'keep me' });
+  assertOnlyReadAndAdd(mock);
+});
+
+test('the Google client refuses any request that could remove or change something', async (t) => {
+  const { mock, gdrive } = await setup(t);
+  for (const method of ['DELETE', 'PATCH', 'PUT']) {
+    await assert.rejects(gdrive.call('/drive/v3/files/x', { method }), /only reads and adds/);
+  }
+  assert.equal(mock.log.length, 0);
+  assert.equal(gdrive.trash, undefined);
 });
 
 test('a full Google Drive stops the run with a clear message', async (t) => {
@@ -192,9 +225,11 @@ test('the run log names the run and lists what happened', () => {
   log.add({ type: 'scan', path: '/' });
   log.add({ type: 'copied', path: 'x.txt' });
   log.add({ type: 'failed', path: 'y.txt', message: 'no' });
-  const text = log.text({ status: 'done', stats: { filesFound: 2, copied: 1, skipped: 0, failed: 1, folders: 0 } });
+  log.add({ type: 'skipped', path: 'z.txt', attention: 'Different size.' });
+  const text = log.text({ status: 'done', stats: { filesFound: 3, copied: 1, skipped: 1, failed: 1, folders: 0, differing: 1, damaged: 0 } });
+  assert.match(text, /NEEDS YOUR ATTENTION \(1\)\nz\.txt: Different size\./);
   assert.equal(log.name, 'K2G 2026-01-02 03-04-05 copy.txt');
-  assert.match(text, /COPIED {3}x\.txt\nFAILED {3}y\.txt: no\n\nDONE\n/);
+  assert.match(text, /COPIED {3}x\.txt\nFAILED {3}y\.txt: no\n/);
   assert.doesNotMatch(text, /SCAN/);
 });
 

@@ -12,20 +12,24 @@ function createRunLog({ version, preview, job, now = new Date() }) {
     `To Google Drive: ${job.target.path}`,
     '',
   ];
+  const attention = [];
   return {
     name: `K2G ${day} ${time} ${preview ? 'check' : 'copy'}.txt`,
     add(event) {
       if (['progress', 'scan', 'plan'].includes(event.type)) return;
-      const note = event.differs ? ' (size differs from kDrive; left as it is)' : event.message ? `: ${event.message}` : '';
-      lines.push(`${event.type.toUpperCase().padEnd(8)} ${event.path}${note}`);
+      const note = event.attention || event.message;
+      lines.push(`${event.type.toUpperCase().padEnd(8)} ${event.path}${note ? `: ${note}` : ''}`);
+      if (event.attention) attention.push(`${event.path}: ${event.attention}`);
     },
     /** The whole report, closed with the outcome. */
     text({ status, message, stats }) {
       return [
         ...lines,
         '',
+        ...(attention.length ? [`NEEDS YOUR ATTENTION (${attention.length})`, ...attention, ''] : []),
         `${status.toUpperCase()}${message ? `: ${message}` : ''}`,
-        `files found ${stats.filesFound}, ${preview ? 'to copy' : 'copied'} ${stats.copied}, already there ${stats.skipped}, failed ${stats.failed}, new folders ${stats.folders}`,
+        `files found ${stats.filesFound}, ${preview ? 'to copy' : 'copied'} ${stats.copied}, already there ${stats.skipped}, not matching ${stats.differing + stats.damaged}, failed ${stats.failed}, new folders ${stats.folders}`,
+        'K2G deleted and overwrote nothing.',
         '',
       ].join('\n');
     },

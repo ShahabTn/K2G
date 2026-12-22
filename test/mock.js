@@ -99,10 +99,6 @@ async function startMock({ pageSize = 2 } = {}) {
         return json(res, 200, { files: all.slice(start, start + pageSize).map(view), ...(start + pageSize < all.length ? { nextPageToken: String(start + pageSize) } : {}) });
       }
       if (url.pathname === '/drive/v3/files' && req.method === 'POST') return json(res, 200, view(create(JSON.parse(body), null)));
-      if ((m = /^\/drive\/v3\/files\/(\w+)$/.exec(url.pathname)) && req.method === 'PATCH') {
-        Object.assign(g.get(m[1]), JSON.parse(body));
-        return json(res, 200, { id: m[1] });
-      }
       if (url.pathname === '/upload/drive/v3/files' && req.method === 'POST') {
         const id = String(next++);
         sessions.set(id, { metadata: JSON.parse(body), size: Number(req.headers['x-upload-content-length']), data: Buffer.alloc(0) });

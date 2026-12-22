@@ -6,7 +6,7 @@ A small Mac and Windows app that copies a folder from Infomaniak kDrive into a f
 - File and folder names are copied exactly, including all subfolders.
 - A file that already exists in the same place in Google Drive is **left as it is**.
 - Run it whenever you like (for example once a week). Only new files are copied.
-- K2G never changes or deletes anything in kDrive. In Google Drive it only adds. (The one exception: if an upload it has just made arrives damaged, it moves that copy to the trash so the next run retries it.)
+- **K2G never deletes, moves, renames or overwrites anything**, in kDrive or in Google Drive. It only reads kDrive and only adds to Google Drive. Anything that does not match is left as it is and listed for you under **Needs your attention** and in the log.
 
 ## Install
 
@@ -47,7 +47,8 @@ Every run (including **Check first**) saves a text report in the Google Drive lo
 
 ## Good to know
 
-- "Already exists" means **same name in the same folder**. If you later edit a file in kDrive, the old copy in Google Drive stays. The log marks files whose sizes differ.
+- "Already exists" means **same name in the same folder**. If you later edit a file in kDrive, the old copy in Google Drive stays. K2G reports it if the size changed; an edit that keeps exactly the same size is not noticed.
+- If an upload arrives damaged, K2G keeps it and tells you. Remove that copy yourself to have it copied again.
 - Renaming or moving something in kDrive makes it look new, so it is copied again. Deleting in kDrive deletes nothing in Google Drive.
 - Infomaniak allows 60 API requests per minute, so K2G copies at most about 55 files a minute. A first run with thousands of files takes a while. You can cancel and continue later.
 - Each file is downloaded to a temporary file and then uploaded, so you need free disk space for your largest file. Your internet connection carries every file twice.

@@ -92,7 +92,7 @@
       <button type="button" class="btn primary" id="copy">▶ Copy now</button>
       <button type="button" class="btn" id="preview">Check first</button>
       <button type="button" class="btn" id="cancel" hidden>Cancel</button>
-      <span class="note">A file that already exists in Google Drive is left as it is.</span>
+      <span class="note">K2G only adds. It never deletes or overwrites anything.</span>
     </div>
 
     <div class="card overall" id="overall" hidden>
@@ -104,8 +104,14 @@
       <div class="card"><dt id="copiedLabel">Copied</dt><dd id="sCopied">0</dd></div>
       <div class="card"><dt>Already there</dt><dd id="sSkipped">0</dd></div>
       <div class="card"><dt>New folders</dt><dd id="sFolders">0</dd></div>
+      <div class="card"><dt>Not matching</dt><dd id="sMismatch">0</dd></div>
       <div class="card"><dt>Failed</dt><dd id="sFailed">0</dd></div>
     </dl>
+    <div class="card attention" id="attention" hidden>
+      <h3>Needs your attention</h3>
+      <p class="note">K2G has not deleted or overwritten anything. You decide what to do with these.</p>
+      <ul id="attentionList"></ul>
+    </div>
     <ul class="activity card" id="activity" hidden></ul>
   </main>
 

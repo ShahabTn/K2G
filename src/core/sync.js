@@ -1,6 +1,8 @@
 'use strict';
 // First walks the kDrive folder to find what is missing in Google Drive, then creates it.
 // Knowing the whole list before copying is what makes an overall percentage possible.
+// THE RULE: nothing is ever deleted or overwritten on either drive. Whatever does not match
+// is left alone and reported (the `attention` text on an event), for the person to decide.
 
 const fs = require('node:fs/promises');
 const os = require('node:os');
@@ -12,6 +14,15 @@ const key = (name) => name.normalize('NFC');
 const isFatal = (error) => error.fatal || error.status === 401 || error.code === 'ENOSPC' || error.code === 'invalid_grant';
 // In the percentage a file counts by its size plus a fixed share, so many small files move the bar too.
 const FILE_WEIGHT = 500 * 1000;
+const bytes = (n) => `${n.toLocaleString('en-US')} bytes`;
+
+// Why an existing file with the same name may not be the same file. Empty if it looks the same.
+function mismatch(file, matches) {
+  if (file.size === null || matches.some((m) => m.size === file.size)) return '';
+  const sizes = matches.filter((m) => m.size !== null).map((m) => bytes(m.size));
+  if (!sizes.length) return 'Google Drive has this name as a Google document or shortcut, so the two cannot be compared. Both are left as they are.';
+  return `Different size: kDrive ${bytes(file.size)}, Google Drive ${sizes.join(' and ')}. Both are left as they are.`;
+}
 
 /**
  * @param sourceId  kDrive folder whose CONTENTS are copied
@@ -20,7 +31,7 @@ const FILE_WEIGHT = 500 * 1000;
  * @param preview   only report what would be copied
  */
 async function syncFolders({ kdrive, gdrive, sourceId, targetId, wrapName = '', preview = false, signal, onEvent = () => {} }) {
-  const stats = { folders: 0, filesFound: 0, copied: 0, skipped: 0, failed: 0, bytes: 0, differing: 0 };
+  const stats = { folders: 0, filesFound: 0, copied: 0, skipped: 0, failed: 0, bytes: 0, differing: 0, damaged: 0 };
   const tempDir = preview ? null : await fs.mkdtemp(path.join(os.tmpdir(), 'k2g-'));
   const jobs = []; // what is missing, in order: { make: folder } or { file, folder, path }
   const total = { files: 0, bytes: 0, weight: 0 };
@@ -72,12 +83,7 @@ async function syncFolders({ kdrive, gdrive, sourceId, targetId, wrapName = '', 
         { parentId, name: file.name, path: temp, size: local.size, mimeType: file.mimeType, modifiedAt: file.modifiedAt },
         { signal, onBytes: progress('upload') },
       );
-      if (remote.md5Checksum && remote.md5Checksum !== local.md5) {
-        // Remove only the bad copy made a moment ago, so the next run tries again.
-        await gdrive.trash(remote.id, { signal });
-        throw new Error('the uploaded copy did not match the original');
-      }
-      return local.size;
+      return { size: local.size, damaged: Boolean(remote.md5Checksum) && remote.md5Checksum !== local.md5 };
     } finally {
       await fs.rm(temp, { force: true });
     }
@@ -98,9 +104,9 @@ async function syncFolders({ kdrive, gdrive, sourceId, targetId, wrapName = '', 
       const matches = existing.files.get(key(file.name));
       if (matches) {
         stats.skipped++;
-        const differs = file.size !== null && matches.every((m) => m.size !== null && m.size !== file.size);
-        if (differs) stats.differing++;
-        emit('skipped', { path: relativePath, differs });
+        const attention = mismatch(file, matches);
+        if (attention) stats.differing++;
+        emit('skipped', { path: relativePath, ...(attention ? { attention } : {}) });
         continue;
       }
       total.files++;
@@ -126,7 +132,7 @@ async function syncFolders({ kdrive, gdrive, sourceId, targetId, wrapName = '', 
         throwIfAborted(signal);
         if (isFatal(error)) throw error;
         stats.failed++;
-        emit('failed', { path: relativePath, message: error.message });
+        emit('failed', { path: relativePath, message: error.message, attention: `This folder could not be read, so it was not fully copied: ${error.message}` });
       }
     }
   }
@@ -150,7 +156,7 @@ async function syncFolders({ kdrive, gdrive, sourceId, targetId, wrapName = '', 
       throwIfAborted(signal);
       if (folder.required || isFatal(error)) throw error;
       stats.failed++;
-      emit('failed', { path: folder.path, message: error.message });
+      emit('failed', { path: folder.path, message: error.message, attention: `This folder could not be created, so nothing inside it was copied: ${error.message}` });
     }
   }
 
@@ -158,14 +164,20 @@ async function syncFolders({ kdrive, gdrive, sourceId, targetId, wrapName = '', 
     let outcome = null;
     if (folder.ids.length) {
       try {
-        stats.bytes += await copyFile(file, folder.ids[0], relativePath);
-        stats.copied++;
-        outcome = ['copied', { path: relativePath }];
+        const { size, damaged } = await copyFile(file, folder.ids[0], relativePath);
+        if (damaged) {
+          stats.damaged++;
+          outcome = ['damaged', { path: relativePath, attention: 'The copy just uploaded does not match the original. It is still in Google Drive. To have it copied again, remove that copy yourself, then run K2G.' }];
+        } else {
+          stats.bytes += size;
+          stats.copied++;
+          outcome = ['copied', { path: relativePath }];
+        }
       } catch (error) {
         throwIfAborted(signal);
         if (isFatal(error)) throw error;
         stats.failed++;
-        outcome = ['failed', { path: relativePath, message: error.message }];
+        outcome = ['failed', { path: relativePath, message: error.message, attention: `Not copied: ${error.message}` }];
       }
     }
     // Finished one way or another: it counts towards the percentage.

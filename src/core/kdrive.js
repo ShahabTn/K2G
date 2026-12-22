@@ -1,5 +1,6 @@
 'use strict';
-// Infomaniak kDrive REST API (read only: K2G never changes anything in kDrive).
+// Infomaniak kDrive REST API. THE RULE: kDrive is the owner's main drive and K2G only reads it
+// (list a folder, download a file). Every request is a GET. Never add one that writes.
 
 const fs = require('node:fs');
 const crypto = require('node:crypto');
@@ -38,6 +39,7 @@ class KDrive {
       let response;
       try {
         response = await fetch(this.baseUrl + path, {
+          method: 'GET', // the only method ever sent to kDrive
           headers: { Authorization: `Bearer ${this.token}` },
           signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
         });
