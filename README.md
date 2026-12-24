@@ -1,12 +1,12 @@
-# K2G: kDrive to Google Drive
+# K2G: kDrive and OneDrive to Google Drive
 
-A small Mac and Windows app that copies a folder from Infomaniak kDrive into a folder in Google Drive.
+A small Mac and Windows app with two copy jobs: a folder from Infomaniak kDrive into Google Drive, and a folder from a personal Microsoft OneDrive into Google Drive. Use one or both.
 
-- You choose both folders, and a third Google Drive folder where the logs are saved.
+- For each job you choose the From folder, the To folder in Google Drive, and a Google Drive folder where its logs are saved.
 - File and folder names are copied exactly, including all subfolders.
 - A file that already exists in the same place in Google Drive is **left as it is**.
 - Run it whenever you like (for example once a week). Only new files are copied.
-- **K2G never deletes, moves, renames or overwrites anything**, in kDrive or in Google Drive. It only reads kDrive and only adds to Google Drive. Anything that does not match is left as it is and listed for you under **Needs your attention** and in the log.
+- **K2G never deletes, moves, renames or overwrites anything**, in kDrive, OneDrive or Google Drive. It only reads kDrive and OneDrive (for OneDrive, the sign-in itself is read-only) and only adds to Google Drive. Anything that does not match is left as it is and listed for you under **Needs your attention** and in the log.
 
 ## Install
 
@@ -26,6 +26,19 @@ The app is not signed with a paid Apple or Microsoft certificate, so the first s
 2. Find your **kDrive ID**: open kDrive in the browser. In an address like `.../kdrive/app/drive/123456/files/...` it is `123456`. You can paste the whole address into K2G.
 3. In K2G, paste both under **kDrive** and click **Connect**.
 
+### OneDrive (personal Microsoft account)
+
+Like Google, Microsoft needs your own free "app registration" once. Only the ID is needed, no secret.
+
+1. Open [Microsoft Entra → App registrations](https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade) and sign in with your Microsoft account. If Microsoft says you have no directory (tenant), it asks you to create a free one first, for example by signing up for a free Azure account. Do that, then come back to App registrations.
+2. Click **New registration**. Name: `K2G`. Supported account types: **Personal Microsoft accounts only** (or the option that includes personal Microsoft accounts).
+3. Redirect URI: choose the platform **Public client/native (mobile & desktop)** and enter `http://localhost`. Click **Register**.
+4. Open **API permissions → Add a permission → Microsoft Graph → Delegated permissions**, tick **Files.Read.All**, and add it. (`User.Read` is usually there already; keep it.) Don't add any permission with *Write* in its name: K2G only needs to read.
+5. On the **Overview** page copy the **Application (client) ID**.
+6. In K2G, paste it under **OneDrive** and click **Sign in with Microsoft**. Your browser opens; sign in and accept. Microsoft shows that K2G may only read your files.
+
+If K2G is not used for about 90 days, Microsoft ends the sign-in and you click **Sign in again**. Weekly use keeps it alive.
+
 ### Google Drive
 
 Google has no simple copy-paste token, so you create your own "app key" once (free):
@@ -40,8 +53,8 @@ Google has no simple copy-paste token, so you create your own "app key" once (fr
 ## Weekly use
 
 1. Open K2G. Your connections and folders are remembered.
-2. Optionally click **Check first** to see what would be copied, without changing anything.
-3. Click **Copy now** and leave the app open until it says **Done**. K2G first looks through all the folders, then shows one overall percentage while it copies.
+2. Optionally click a job's **Check first** to see what would be copied, without changing anything.
+3. Click the job's **Copy now** and leave the app open until it says **Done**. One job runs at a time. K2G first looks through all the folders, then shows one overall percentage while it copies.
 
 Every run (including **Check first**) saves a text report in the Google Drive log folder you chose. **Open in Drive** shows that folder. K2G keeps no log files on your computer. If the report cannot be uploaded, for example with no internet, K2G says so on screen.
 
@@ -54,10 +67,12 @@ Every run (including **Check first**) saves a text report in the Google Drive lo
 - Each file is downloaded to a temporary file and then uploaded, so you need free disk space for your largest file. Your internet connection carries every file twice.
 - K2G asks the computer not to sleep while copying. Closing a laptop lid can still put it to sleep.
 - Google limits uploads to 750 GB a day.
+- OneNote notebooks in OneDrive are not files and cannot be downloaded; K2G lists them under **Needs your attention** each run.
+- Folders others shared with you and that you added to your OneDrive are copied too.
 
 ## Your tokens
 
-Tokens are stored only on your computer, encrypted with the macOS Keychain or Windows data protection. They are sent only to Infomaniak and Google. **Never put a token or client secret in this repository.**
+Tokens are stored only on your computer, encrypted with the macOS Keychain or Windows data protection. They are sent only to Infomaniak, Microsoft and Google. **Never put a token or client secret in this repository.**
 
 The Google permission is full Drive access, because K2G has to browse your existing folders and see which files are already there.
 

@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('k2g', {
   state: call('state:get'),
   connectKDrive: call('kdrive:connect'),
   connectGoogle: call('google:connect'),
+  connectOneDrive: call('onedrive:connect'),
   cancelGoogle: call('google:cancel'),
   disconnect: call('disconnect'),
   browse: call('browse'),

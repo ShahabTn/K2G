@@ -1,5 +1,5 @@
 'use strict';
-// First walks the kDrive folder to find what is missing in Google Drive, then creates it.
+// First walks the source folder (kDrive or OneDrive) to find what is missing in Google Drive, then creates it.
 // Knowing the whole list before copying is what makes an overall percentage possible.
 // THE RULE: nothing is ever deleted or overwritten on either drive. Whatever does not match
 // is left alone and reported (the `attention` text on an event), for the person to decide.
@@ -17,21 +17,23 @@ const FILE_WEIGHT = 500 * 1000;
 const bytes = (n) => `${n.toLocaleString('en-US')} bytes`;
 
 // Why an existing file with the same name may not be the same file. Empty if it looks the same.
-function mismatch(file, matches) {
+function mismatch(file, matches, sourceName) {
   if (file.size === null || matches.some((m) => m.size === file.size)) return '';
   const sizes = matches.filter((m) => m.size !== null).map((m) => bytes(m.size));
   if (!sizes.length) return 'Google Drive has this name as a Google document or shortcut, so the two cannot be compared. Both are left as they are.';
-  return `Different size: kDrive ${bytes(file.size)}, Google Drive ${sizes.join(' and ')}. Both are left as they are.`;
+  return `Different size: ${sourceName} ${bytes(file.size)}, Google Drive ${sizes.join(' and ')}. Both are left as they are.`;
 }
 
 /**
- * @param sourceId  kDrive folder whose CONTENTS are copied
+ * @param source    kDrive or OneDrive client (read only: list and download)
+ * @param sourceId  folder whose CONTENTS are copied
  * @param targetId  Google Drive folder that receives them
  * @param wrapName  if set, copy into a subfolder of this name inside the target
  * @param preview   only report what would be copied
  */
-async function syncFolders({ kdrive, gdrive, sourceId, targetId, wrapName = '', preview = false, signal, onEvent = () => {} }) {
-  const stats = { folders: 0, filesFound: 0, copied: 0, skipped: 0, failed: 0, bytes: 0, differing: 0, damaged: 0 };
+async function syncFolders({ source: sourceDrive, kdrive, sourceName = 'kDrive', gdrive, sourceId, targetId, wrapName = '', preview = false, signal, onEvent = () => {} }) {
+  const reader = sourceDrive || kdrive;
+  const stats = { folders: 0, filesFound: 0, copied: 0, skipped: 0, failed: 0, bytes: 0, differing: 0, damaged: 0, unsupported: 0 };
   const tempDir = preview ? null : await fs.mkdtemp(path.join(os.tmpdir(), 'k2g-'));
   const jobs = []; // what is missing, in order: { make: folder } or { file, folder, path }
   const total = { files: 0, bytes: 0, weight: 0 };
@@ -78,7 +80,7 @@ async function syncFolders({ kdrive, gdrive, sourceId, targetId, wrapName = '', 
     };
     try {
       emit('progress', { path: relative, phase: 'download', done: 0, total: file.size });
-      const local = await kdrive.download(file, temp, { signal, onBytes: progress('download') });
+      const local = await reader.download(file, temp, { signal, onBytes: progress('download') });
       const remote = await gdrive.upload(
         { parentId, name: file.name, path: temp, size: local.size, mimeType: file.mimeType, modifiedAt: file.modifiedAt },
         { signal, onBytes: progress('upload') },
@@ -93,7 +95,7 @@ async function syncFolders({ kdrive, gdrive, sourceId, targetId, wrapName = '', 
   async function walk(folderId, target, relative) {
     throwIfAborted(signal);
     emit('scan', { path: relative || '/', found: total.files });
-    const sources = await kdrive.list(folderId, { signal });
+    const sources = await reader.list(folderId, { signal });
     // A folder that does not exist in Google Drive yet has no ids, so nothing in it matches.
     const existing = await readTarget(target.ids);
 
@@ -102,9 +104,14 @@ async function syncFolders({ kdrive, gdrive, sourceId, targetId, wrapName = '', 
       const relativePath = relative + file.name;
       stats.filesFound++;
       const matches = existing.files.get(key(file.name));
+      if (file.unsupported && !matches) {
+        stats.unsupported++;
+        emit('unsupported', { path: relativePath, attention: `Not copied: ${file.unsupported}.` });
+        continue;
+      }
       if (matches) {
         stats.skipped++;
-        const attention = mismatch(file, matches);
+        const attention = file.unsupported ? '' : mismatch(file, matches, sourceName);
         if (attention) stats.differing++;
         emit('skipped', { path: relativePath, ...(attention ? { attention } : {}) });
         continue;

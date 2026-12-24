@@ -10,6 +10,7 @@ const { GDrive } = require('../src/core/gdrive');
 const { RateLimiter } = require('../src/core/http');
 const { syncFolders } = require('../src/core/sync');
 const { signIn } = require('../src/core/oauth');
+const { OneDrive } = require('../src/core/onedrive');
 
 const CHUNK = 256 * 1024;
 
@@ -228,7 +229,7 @@ test('the run log names the run and lists what happened', () => {
   log.add({ type: 'skipped', path: 'z.txt', attention: 'Different size.' });
   const text = log.text({ status: 'done', stats: { filesFound: 3, copied: 1, skipped: 1, failed: 1, folders: 0, differing: 1, damaged: 0 } });
   assert.match(text, /NEEDS YOUR ATTENTION \(1\)\nz\.txt: Different size\./);
-  assert.equal(log.name, 'K2G 2026-01-02 03-04-05 copy.txt');
+  assert.equal(log.name, 'K2G 2026-01-02 03-04-05 kDrive copy.txt');
   assert.match(text, /COPIED {3}x\.txt\nFAILED {3}y\.txt: no\n/);
   assert.doesNotMatch(text, /SCAN/);
 });
@@ -294,4 +295,84 @@ test('Google sign-in returns the refresh token and ignores stray requests', asyn
     },
   });
   assert.equal(token, 'refresh');
+});
+
+// ---------- OneDrive ----------
+
+async function oneDriveSetup(t) {
+  const mock = await startMock();
+  t.after(() => mock.close());
+  const saved = [];
+  const onedrive = new OneDrive({ clientId: 'msapp', refreshToken: 'msrefresh0', baseUrl: `${mock.url}/graph`, tokenUrl: `${mock.url}/ms/token`, retryBase: 5, onRefreshToken: (token) => saved.push(token) });
+  const gdrive = new GDrive({ clientId: 'c', clientSecret: 's', refreshToken: 'r', baseUrl: mock.url, tokenUrl: `${mock.url}/token`, retryBase: 5, chunkSize: CHUNK });
+  const source = mock.addO('root', 'Photos');
+  const target = mock.addG('root', 'From OneDrive');
+  const events = [];
+  const run = (extra) => syncFolders({ source: onedrive, sourceName: 'OneDrive', gdrive, sourceId: `me|${source}`, targetId: target, onEvent: (e) => events.push(e), ...extra });
+  return { mock, onedrive, gdrive, source, target, events, run, saved };
+}
+
+test('OneDrive: copies the tree with exact names, pages through long folders, then skips everything', async (t) => {
+  const { mock, source, target, run, saved } = await oneDriveSetup(t);
+  mock.addO(source, 'سفر ۲۰۲۶.jpg', 'photo');
+  mock.addO(source, 'b.txt', 'b');
+  mock.addO(source, 'c.txt', BIG);
+  mock.addO(mock.addO(source, 'Sub folder'), 'd.txt', 'd');
+  const first = await run();
+  assert.equal(first.status, 'done', first.message);
+  assert.deepEqual(mock.tree(target), { 'سفر ۲۰۲۶.jpg': 'photo', 'b.txt': 'b', 'c.txt': BIG, 'Sub folder/': null, 'Sub folder/d.txt': 'd' });
+  assert.deepEqual([first.stats.copied, first.stats.folders], [4, 1]);
+  const second = await run();
+  assert.deepEqual([second.stats.copied, second.stats.skipped], [0, 4]);
+  // The rotated refresh token was handed back to be saved.
+  assert.deepEqual(saved, ['msrefresh1']);
+});
+
+test('OneDrive: is only ever read, and a size mismatch names OneDrive', async (t) => {
+  const { mock, source, target, events, run } = await oneDriveSetup(t);
+  mock.addO(source, 'a.txt', 'longer text');
+  mock.addG(target, 'a.txt', 'old');
+  const result = await run();
+  assert.equal(result.stats.differing, 1);
+  assert.match(events.find((e) => e.attention).attention, /^Different size: OneDrive 11 bytes, Google Drive 3 bytes/);
+  for (const request of mock.log.filter((r) => r.includes('/graph/'))) assert.match(request, /^GET /);
+  assert.deepEqual(mock.tree(target), { 'a.txt': 'old' });
+});
+
+test('OneDrive: a shared folder you added is copied; a OneNote notebook is reported, not copied', async (t) => {
+  const { mock, source, target, events, run } = await oneDriveSetup(t);
+  const theirs = mock.addO('elsewhere', 'Their folder', undefined, { drive: 'friend' });
+  mock.addO(theirs, 'shared.txt', 'shared', { drive: 'friend' });
+  mock.addO(source, 'Their folder', undefined, { remote: theirs });
+  mock.addO(source, 'Notes', 'x', { package: 'oneNote' });
+  const result = await run();
+  assert.deepEqual(mock.tree(target), { 'Their folder/': null, 'Their folder/shared.txt': 'shared' });
+  assert.deepEqual([result.stats.failed, result.stats.unsupported], [0, 1]);
+  assert.match(events.find((e) => e.path === 'Notes').attention, /OneNote notebook/);
+});
+
+test('OneDrive: an expired sign-in stops the run with a clear message', async (t) => {
+  const { mock, source, run } = await oneDriveSetup(t);
+  mock.addO(source, 'a.txt', 'a');
+  mock.fail((m, u) => u.pathname === '/ms/token', (req, res) => res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'invalid_grant' })));
+  const result = await run();
+  assert.equal(result.status, 'error');
+  assert.match(result.message, /Sign in to OneDrive again/);
+});
+
+test('Microsoft sign-in: read-only scope, localhost redirect, no client secret', async (t) => {
+  const mock = await startMock();
+  t.after(() => mock.close());
+  const token = await signIn({
+    provider: 'microsoft', clientId: 'msapp', tokenUrl: `${mock.url}/ms/token`,
+    openBrowser: async (address) => {
+      const url = new URL(address);
+      assert.equal(url.origin + url.pathname, 'https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize');
+      assert.equal(url.searchParams.get('scope'), 'offline_access User.Read Files.Read.All');
+      const redirect = url.searchParams.get('redirect_uri');
+      assert.match(redirect, /^http:\/\/localhost:\d+$/);
+      await fetch(`${redirect.replace('localhost', '127.0.0.1')}/?code=abc&state=${url.searchParams.get('state')}`);
+    },
+  });
+  assert.equal(token, 'msrefresh1');
 });

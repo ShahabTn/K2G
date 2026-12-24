@@ -6,6 +6,7 @@ const { pathToFileURL } = require('node:url');
 const { Store } = require('./store');
 const { KDrive, parseDriveId } = require('../core/kdrive');
 const { GDrive } = require('../core/gdrive');
+const { OneDrive } = require('../core/onedrive');
 const { signIn } = require('../core/oauth');
 const { RateLimiter } = require('../core/http');
 const { syncFolders } = require('../core/sync');
@@ -14,6 +15,7 @@ const { createRunLog } = require('../core/runlog');
 const LINKS = {
   kdriveTokens: 'https://manager.infomaniak.com/v3/ng/accounts/token/list',
   googleConsole: 'https://console.cloud.google.com/auth/clients',
+  microsoftApps: 'https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade',
 };
 const PAGE = path.join(__dirname, '..', 'renderer', 'index.html');
 
@@ -21,6 +23,7 @@ const PAGE = path.join(__dirname, '..', 'renderer', 'index.html');
 const test = app.isPackaged ? {} : {
   kdriveUrl: process.env.K2G_TEST_KDRIVE_URL,
   googleUrl: process.env.K2G_TEST_GOOGLE_URL,
+  onedriveUrl: process.env.K2G_TEST_ONEDRIVE_URL,
   userData: process.env.K2G_TEST_USER_DATA,
 };
 if (test.userData) app.setPath('userData', test.userData);
@@ -28,6 +31,7 @@ if (test.userData) app.setPath('userData', test.userData);
 let window = null;
 let store = null;
 let run = null; // AbortController while copying
+let runningJob = ''; // which job is copying
 let runDone = null; // settles when the run, including saving its log, is over
 let signingIn = null;
 
@@ -55,9 +59,37 @@ function makeGDrive(override) {
   });
 }
 
+function makeOneDrive(override) {
+  const saved = store.get('onedrive') || {};
+  return new OneDrive({
+    clientId: saved.clientId,
+    refreshToken: store.open(saved.refreshToken),
+    // Microsoft rotates refresh tokens: save each new one.
+    onRefreshToken: (token) => {
+      const current = store.get('onedrive');
+      if (current?.clientId === saved.clientId) store.set('onedrive', { ...current, refreshToken: store.seal(token) });
+    },
+    ...(test.onedriveUrl ? { baseUrl: `${test.onedriveUrl}/graph`, tokenUrl: `${test.onedriveUrl}/ms/token` } : {}),
+    ...override,
+  });
+}
+
+// The two copy jobs. Each has its own From, To and Logs folders.
+const JOBS = {
+  kdrive: { key: 'job', sourceName: 'kDrive', make: () => makeKDrive() }, // "job" is the name older versions used
+  onedrive: { key: 'onedriveJob', sourceName: 'OneDrive', make: () => makeOneDrive() },
+};
+const jobName = (name) => {
+  if (!JOBS[name]) throw new Error('Unknown copy job');
+  return name;
+};
+const readJob = (name) => ({ source: null, target: null, logs: null, includeFolder: false, ...store.get(JOBS[name].key) });
+const writeJob = (name, changes) => store.set(JOBS[name].key, { ...readJob(name), ...changes });
+
 function publicState() {
   const kdrive = store.get('kdrive') || {};
   const google = store.get('google') || {};
+  const onedrive = store.get('onedrive') || {};
   return {
     kdrive: { connected: Boolean(store.open(kdrive.token)), driveId: kdrive.driveId || '' },
     google: {
@@ -66,8 +98,9 @@ function publicState() {
       clientId: google.clientId || '',
       hasSecret: Boolean(store.open(google.clientSecret)),
     },
-    job: { source: null, target: null, logs: null, includeFolder: false, ...store.get('job') },
-    running: Boolean(run),
+    onedrive: { connected: Boolean(store.open(onedrive.refreshToken)), email: onedrive.email || '', clientId: onedrive.clientId || '' },
+    jobs: { kdrive: readJob('kdrive'), onedrive: readJob('onedrive') },
+    running: run ? runningJob : '',
     version: app.getVersion(),
   };
 }
@@ -89,8 +122,8 @@ function assertIdle() {
 }
 
 async function browse(side, folderId) {
-  if (side === 'kdrive') {
-    const items = await makeKDrive().list(folderId || '1');
+  if (side === 'kdrive' || side === 'onedrive') {
+    const items = await (side === 'kdrive' ? makeKDrive().list(folderId || '1') : makeOneDrive().list(folderId || 'root'));
     return items.filter((item) => item.isFolder).sort((a, b) => a.name.localeCompare(b.name)).map(({ id, name }) => ({ id, name }));
   }
   const gdrive = makeGDrive();
@@ -108,16 +141,18 @@ async function browse(side, folderId) {
   return folders.sort((a, b) => a.name.localeCompare(b.name)).map(({ id, name }) => ({ id, name }));
 }
 
-async function startRun(preview) {
+async function startRun(name, preview) {
   assertIdle();
-  const job = store.get('job');
-  if (!job?.source || !job?.target) throw new Error('Choose both folders first');
+  const job = readJob(name);
+  const { sourceName } = JOBS[name];
+  if (!job.source || !job.target) throw new Error('Choose both folders first');
   if (!job.logs) throw new Error('Choose a Google Drive folder for the logs first');
-  const kdrive = makeKDrive();
+  const source = JOBS[name].make();
   const gdrive = makeGDrive();
 
   const controller = new AbortController();
   run = controller;
+  runningJob = name;
   let done;
   runDone = new Promise((resolve) => { done = resolve; });
   const blocker = powerSaveBlocker.start('prevent-app-suspension');
@@ -125,11 +160,12 @@ async function startRun(preview) {
     if (window && !window.isDestroyed()) window.webContents.send('run:event', event);
   };
   try {
-    const log = createRunLog({ version: app.getVersion(), preview, job });
+    const log = createRunLog({ version: app.getVersion(), preview, job, sourceName });
     waitListener = (ms) => send({ type: 'waiting', ms });
 
     const result = await syncFolders({
-      kdrive,
+      source,
+      sourceName,
       gdrive,
       sourceId: job.source.id,
       targetId: job.target.id,
@@ -151,11 +187,12 @@ async function startRun(preview) {
       saved = { error: error.message };
     }
     // Sent on the same channel as the progress events, so it always arrives after them.
-    send({ type: 'finished', result: { ...result, log: saved } });
+    send({ type: 'finished', job: name, result: { ...result, log: saved } });
   } finally {
     waitListener = null;
     powerSaveBlocker.stop(blocker);
     run = null;
+    runningJob = '';
     done();
   }
 }
@@ -170,7 +207,7 @@ function registerHandlers() {
     await makeKDrive(secret, id).list('1'); // proves token and ID work before saving
     const changed = store.get('kdrive')?.driveId !== id;
     store.set('kdrive', { driveId: id, token: store.seal(secret) });
-    if (changed) store.set('job', { ...publicState().job, source: null });
+    if (changed) writeJob('kdrive', { source: null });
     return publicState();
   });
 
@@ -185,18 +222,42 @@ function registerHandlers() {
     const email = await makeGDrive({ clientId: id, clientSecret: secret, refreshToken }).account();
     const previous = store.get('google')?.email;
     store.set('google', { clientId: id, clientSecret: store.seal(secret), refreshToken: store.seal(refreshToken), email });
-    if (previous && previous !== email) store.set('job', { ...publicState().job, target: null, logs: null });
+    if (previous && previous !== email) for (const name of Object.keys(JOBS)) writeJob(name, { target: null, logs: null });
     window?.focus();
     return publicState();
   });
 
+  handle('onedrive:connect', async ({ clientId }) => {
+    assertIdle();
+    signingIn?.abort();
+    const controller = new AbortController();
+    signingIn = controller;
+    const id = String(clientId || '').trim();
+    const refreshToken = await signIn({
+      provider: 'microsoft',
+      clientId: id,
+      signal: controller.signal,
+      openBrowser: (url) => shell.openExternal(url),
+      ...(test.onedriveUrl ? { authUrl: `${test.onedriveUrl}/ms/authorize`, tokenUrl: `${test.onedriveUrl}/ms/token` } : {}),
+    });
+    let latest = refreshToken;
+    const email = await makeOneDrive({ clientId: id, refreshToken, onRefreshToken: (token) => { latest = token; } }).account();
+    const previous = store.get('onedrive')?.email;
+    store.set('onedrive', { clientId: id, refreshToken: store.seal(latest), email });
+    if (previous && previous !== email) writeJob('onedrive', { source: null });
+    window?.focus();
+    return publicState();
+  });
+
+  // Cancels a Google or Microsoft sign-in that is waiting for the browser.
   handle('google:cancel', () => signingIn?.abort());
 
   handle('disconnect', (side) => {
     assertIdle();
-    if (side === 'kdrive') store.set('kdrive', undefined);
-    else store.set('google', undefined);
-    store.set('job', { ...publicState().job, ...(side === 'kdrive' ? { source: null } : { target: null, logs: null }) });
+    if (!['kdrive', 'google', 'onedrive'].includes(side)) throw new Error('Unknown account');
+    store.set(side, undefined);
+    if (side === 'google') for (const name of Object.keys(JOBS)) writeJob(name, { target: null, logs: null });
+    else writeJob(side, { source: null });
     return publicState();
   });
 
@@ -208,18 +269,18 @@ function registerHandlers() {
     return { id: await makeGDrive().createFolder(parentId, clean), name: clean };
   });
 
-  handle('job:save', (job) => {
+  handle('job:save', ({ name, job }) => {
     assertIdle();
     const folder = (value) => (value ? { id: String(value.id), name: String(value.name), path: String(value.path) } : null);
-    store.set('job', { source: folder(job.source), target: folder(job.target), logs: folder(job.logs), includeFolder: Boolean(job.includeFolder) });
+    store.set(JOBS[jobName(name)].key, { source: folder(job.source), target: folder(job.target), logs: folder(job.logs), includeFolder: Boolean(job.includeFolder) });
     return publicState();
   });
 
-  handle('run:start', ({ preview }) => startRun(Boolean(preview)));
+  handle('run:start', ({ job, preview }) => startRun(jobName(job), Boolean(preview)));
   handle('run:cancel', () => run?.abort());
 
-  handle('logs:open', () => {
-    const id = store.get('job')?.logs?.id;
+  handle('logs:open', (name) => {
+    const id = readJob(jobName(name)).logs?.id;
     if (!id) return undefined;
     return shell.openExternal(id === 'root' ? 'https://drive.google.com/drive/my-drive' : `https://drive.google.com/drive/folders/${encodeURIComponent(id)}`);
   });

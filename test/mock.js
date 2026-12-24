@@ -1,5 +1,5 @@
 'use strict';
-// Local stand-in for the kDrive and Google Drive endpoints K2G uses.
+// Local stand-in for the kDrive, OneDrive (Microsoft Graph) and Google Drive endpoints K2G uses.
 
 const http = require('node:http');
 const crypto = require('node:crypto');
@@ -10,13 +10,21 @@ const md5 = (buffer) => crypto.createHash('md5').update(buffer).digest('hex');
 async function startMock({ pageSize = 2 } = {}) {
   const k = new Map([['1', { id: '1', name: 'root', dir: true, parent: null }]]);
   const g = new Map([['root', { id: 'root', name: 'My Drive', mimeType: FOLDER, parents: [] }]]);
+  // OneDrive: ids are "driveId|itemId"; 'root' is the signed-in person's drive root.
+  const o = new Map([['root', { id: 'root', name: 'root', dir: true, parent: null, drive: 'me' }]]);
   const sessions = new Map();
   const faults = []; // { match: (method, url) => bool, times, run: (req, res) }
   const log = [];
   let next = 100;
 
   const api = {
-    k, g, faults, log,
+    k, g, o, faults, log,
+    msRefresh: 0,
+    addO(parent, name, content, extra = {}) {
+      const id = `o${next++}`;
+      o.set(id, { id, name, parent: String(parent), dir: content === undefined, content: content === undefined ? null : Buffer.from(content), drive: extra.drive || 'me', ...extra });
+      return id;
+    },
     addK(parent, name, content) {
       const id = String(next++);
       k.set(id, { id, name, parent: String(parent), dir: content === undefined, content: content === undefined ? null : Buffer.from(content) });
@@ -72,6 +80,47 @@ async function startMock({ pageSize = 2 } = {}) {
       }
       let m;
       if (url.pathname === '/token') return json(res, 200, { access_token: 'access', expires_in: 3600, refresh_token: 'refresh', scope: 'https://www.googleapis.com/auth/drive' });
+
+      // ----- Microsoft sign-in and OneDrive -----
+      if (url.pathname === '/ms/token') {
+        const form = new URLSearchParams(body.toString());
+        if (form.get('client_secret')) return json(res, 400, { error: 'invalid_request', error_description: 'public clients have no secret' });
+        api.msRefresh++;
+        return json(res, 200, { access_token: 'msaccess', expires_in: 3600, refresh_token: `msrefresh${api.msRefresh}`, scope: 'Files.Read.All User.Read' });
+      }
+      if ((m = /^\/dl\/(o\d+)$/.exec(url.pathname))) {
+        const content = o.get(m[1]).content;
+        res.writeHead(200, { 'Content-Length': content.length });
+        return res.end(content);
+      }
+      if (url.pathname.startsWith('/graph/')) {
+        if (req.headers.authorization !== 'Bearer msaccess') return json(res, 401, { error: { code: 'InvalidAuthenticationToken' } });
+        if (req.method !== 'GET') return json(res, 403, { error: { code: 'accessDenied', message: 'read only' } });
+        const graph = url.pathname.slice('/graph'.length);
+        const item = (entry) => {
+          const base = { id: entry.id, name: entry.name, parentReference: { driveId: entry.drive }, lastModifiedDateTime: '2026-01-02T03:04:05Z' };
+          if (entry.remote) {
+            const target = o.get(entry.remote);
+            return { ...base, remoteItem: { id: target.id, parentReference: { driveId: target.drive }, ...(target.dir ? { folder: {} } : { file: {}, size: target.content.length }) } };
+          }
+          if (entry.package) return { ...base, package: { type: entry.package }, size: 10 };
+          return entry.dir ? { ...base, folder: { childCount: 0 } } : { ...base, size: entry.content.length, file: { mimeType: 'text/plain' } };
+        };
+        if (graph === '/me') return json(res, 200, { displayName: 'Me', userPrincipalName: 'me@outlook.com' });
+        const children = /^\/(?:me\/drive\/root|drives\/[^/]+\/items\/([^/]+))\/children$/.exec(graph);
+        if (children) {
+          const parent = children[1] ? decodeURIComponent(children[1]) : 'root';
+          const all = [...o.values()].filter((entry) => entry.parent === parent);
+          const start = Number(url.searchParams.get('skip') || 0);
+          const more = start + pageSize < all.length;
+          return json(res, 200, { value: all.slice(start, start + pageSize).map(item), ...(more ? { '@odata.nextLink': `${api.url}${url.pathname}?skip=${start + pageSize}` } : {}) });
+        }
+        const one = /^\/drives\/[^/]+\/items\/([^/]+)$/.exec(graph);
+        if (one) {
+          const id = decodeURIComponent(one[1]);
+          return json(res, 200, { id, size: o.get(id).content.length, '@microsoft.graph.downloadUrl': `${api.url}/dl/${id}` });
+        }
+      }
 
       // ----- kDrive -----
       if (/^\/[23]\/drive\//.test(url.pathname) && req.headers.authorization !== 'Bearer ktoken') return json(res, 401, { result: 'error', error: { code: 'not_authorized' } });

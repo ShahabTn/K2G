@@ -3,8 +3,11 @@
 const $ = (id) => document.getElementById(id);
 const api = window.k2g;
 let state = null;
-let running = false;
-const editing = { kdrive: false, google: false };
+let running = ''; // the job that is copying, or ''
+const editing = { kdrive: false, google: false, onedrive: false };
+const SOURCES = { kdrive: 'kDrive', onedrive: 'OneDrive' };
+const section = (name) => document.querySelector(`.job[data-job="${name}"]`);
+const part = (name, role) => section(name).querySelector(`[data-role="${role}"]`);
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -21,8 +24,8 @@ function formatBytes(bytes) {
 }
 
 function render() {
-  const { kdrive, google, job } = state;
-  for (const [side, info] of [['kdrive', kdrive], ['google', google]]) {
+  const { kdrive, google, onedrive, jobs } = state;
+  for (const [side, info] of [['kdrive', kdrive], ['google', google], ['onedrive', onedrive]]) {
     $(`${side}Badge`).textContent = info.connected ? 'Connected' : 'Not connected';
     $(`${side}Badge`).classList.toggle('on', info.connected);
     $(`${side}Fields`).hidden = info.connected && !editing[side];
@@ -30,31 +33,38 @@ function render() {
   }
   $('kdriveWho').textContent = `kDrive ${kdrive.driveId}`;
   $('googleWho').textContent = google.email;
+  $('onedriveWho').textContent = onedrive.email;
   if (!$('kdriveId').value) $('kdriveId').value = kdrive.driveId;
   if (!$('clientId').value) $('clientId').value = google.clientId;
+  if (!$('msClientId').value) $('msClientId').value = onedrive.clientId;
   $('kdriveToken').placeholder = kdrive.connected ? 'Saved (leave empty to keep it)' : '';
   $('clientSecret').placeholder = google.hasSecret ? 'Saved (leave empty to keep it)' : '';
 
-  for (const [key, folder] of [['source', job.source], ['target', job.target], ['logs', job.logs]]) {
-    $(`${key}Path`).textContent = folder ? folder.path : 'No folder chosen';
-    $(`${key}Path`).classList.toggle('chosen', Boolean(folder));
+  for (const name of Object.keys(SOURCES)) {
+    const job = jobs[name];
+    const sourceOk = state[name].connected;
+    for (const key of ['source', 'target', 'logs']) {
+      const label = section(name).querySelector(`[data-path="${key}"]`);
+      label.textContent = job[key] ? job[key].path : 'No folder chosen';
+      label.classList.toggle('chosen', Boolean(job[key]));
+      section(name).querySelector(`[data-pick="${key}"]`).disabled = Boolean(running) || !(key === 'source' ? sourceOk : google.connected);
+    }
+    part(name, 'includeFolder').checked = job.includeFolder;
+    part(name, 'includeFolder').disabled = Boolean(running);
+    part(name, 'openLogs').hidden = !job.logs;
+    let hint = '';
+    if (!sourceOk || !google.connected) hint = `Connect ${!sourceOk ? SOURCES[name] : 'Google Drive'} above to use this.`;
+    else if (job.source && job.target) {
+      hint = `Result: the contents of “${job.source.name}” go into ${job.target.path}${job.includeFolder ? ` / ${job.source.name}` : ''}`
+        + (job.logs ? '' : '. Choose a log folder to start copying.');
+    }
+    part(name, 'hint').textContent = hint;
+    const ready = sourceOk && google.connected && job.source && job.target && job.logs;
+    part(name, 'copy').disabled = Boolean(running) || !ready;
+    part(name, 'preview').disabled = Boolean(running) || !ready;
   }
-  $('includeFolder').checked = job.includeFolder;
-  $('resultHint').textContent = job.source && job.target
-    ? `Result: the contents of “${job.source.name}” go into ${job.target.path}${job.includeFolder ? ` / ${job.source.name}` : ''}`
-      + (job.logs ? '' : '. Choose a log folder to start copying.')
-    : '';
-
-  $('pickSource').disabled = running || !kdrive.connected;
-  $('pickTarget').disabled = running || !google.connected;
-  $('pickLogs').disabled = running || !google.connected;
-  $('openLogs').hidden = !job.logs;
-  $('includeFolder').disabled = running;
-  const ready = kdrive.connected && google.connected && job.source && job.target && job.logs;
-  $('copy').disabled = running || !ready;
-  $('preview').disabled = running || !ready;
   $('cancel').hidden = !running;
-  document.querySelectorAll('[data-disconnect], [data-edit], #kdriveConnect, #googleConnect').forEach((button) => { button.disabled = running; });
+  document.querySelectorAll('[data-disconnect], [data-edit], #kdriveConnect, #googleConnect, #onedriveConnect').forEach((button) => { button.disabled = Boolean(running); });
 }
 
 // ---------- connections ----------
@@ -63,16 +73,18 @@ async function connect(side, work) {
   $(`${side}Error`).textContent = '';
   const button = $(`${side}Connect`);
   button.disabled = true;
-  if (side === 'google') $('googleCancel').hidden = false;
+  const cancel = $(`${side}Cancel`);
+  if (cancel) cancel.hidden = false;
   try {
     state = await work();
     editing[side] = false;
-    $(side === 'kdrive' ? 'kdriveToken' : 'clientSecret').value = '';
+    $('kdriveToken').value = '';
+    $('clientSecret').value = '';
   } catch (error) {
     if (error.message !== 'Cancelled') $(`${side}Error`).textContent = error.message;
   } finally {
     button.disabled = false;
-    if (side === 'google') $('googleCancel').hidden = true;
+    if (cancel) cancel.hidden = true;
     render();
   }
 }
@@ -85,7 +97,13 @@ $('googleForm').addEventListener('submit', (event) => {
   event.preventDefault();
   connect('google', () => api.connectGoogle({ clientId: $('clientId').value, clientSecret: $('clientSecret').value }));
 });
+$('onedriveForm').addEventListener('submit', (event) => {
+  event.preventDefault();
+  connect('onedrive', () => api.connectOneDrive({ clientId: $('msClientId').value }));
+});
+// Both cancel a sign-in that is waiting for the browser.
 $('googleCancel').addEventListener('click', () => api.cancelGoogle());
+$('onedriveCancel').addEventListener('click', () => api.cancelGoogle());
 
 document.querySelectorAll('[data-edit]').forEach((button) => button.addEventListener('click', () => {
   editing[button.dataset.edit] = true;
@@ -93,10 +111,11 @@ document.querySelectorAll('[data-edit]').forEach((button) => button.addEventList
 }));
 document.querySelectorAll('[data-disconnect]').forEach((button) => button.addEventListener('click', async () => {
   const side = button.dataset.disconnect;
-  if (!window.confirm(`Remove the saved ${side === 'kdrive' ? 'kDrive' : 'Google Drive'} token from this computer?`)) return;
+  const names = { kdrive: 'kDrive', google: 'Google Drive', onedrive: 'OneDrive' };
+  if (!window.confirm(`Remove the saved ${names[side]} sign-in from this computer?`)) return;
   try {
     state = await api.disconnect(side);
-    $(side === 'kdrive' ? 'kdriveId' : 'clientId').value = '';
+    $({ kdrive: 'kdriveId', google: 'clientId', onedrive: 'msClientId' }[side]).value = '';
   } catch (error) {
     $(`${side}Error`).textContent = error.message;
   }
@@ -106,7 +125,7 @@ document.querySelectorAll('[data-link]').forEach((button) => button.addEventList
 
 // ---------- folder picker ----------
 
-const picker = { key: '', side: '', trail: [], request: 0 };
+const picker = { job: '', key: '', side: '', trail: [], request: 0 };
 const current = () => picker.trail[picker.trail.length - 1];
 
 async function showFolder() {
@@ -149,43 +168,49 @@ async function showFolder() {
   }
 }
 
-const PICKER_TITLES = {
-  source: 'Copy from which kDrive folder?',
-  target: 'Copy into which Google Drive folder?',
-  logs: 'Save the logs in which Google Drive folder?',
+const ROOTS = {
+  kdrive: { id: '1', name: 'kDrive' },
+  onedrive: { id: 'root', name: 'OneDrive' },
+  google: { id: 'top', name: 'Google Drive', virtual: true },
 };
 
-// key: which folder is being chosen (source, target or logs).
-function openPicker(key) {
-  const side = key === 'source' ? 'kdrive' : 'google';
-  picker.key = key;
-  picker.side = side;
-  picker.trail = [side === 'kdrive' ? { id: '1', name: 'kDrive' } : { id: 'top', name: 'Google Drive', virtual: true }];
-  $('pickerTitle').textContent = PICKER_TITLES[key];
+// key: which folder of the job is being chosen (source, target or logs).
+function openPicker(job, key) {
+  const side = key === 'source' ? job : 'google';
+  Object.assign(picker, { job, key, side, trail: [ROOTS[side]] });
+  $('pickerTitle').textContent = {
+    source: `Copy from which ${SOURCES[job]} folder?`,
+    target: 'Copy into which Google Drive folder?',
+    logs: `Save the ${SOURCES[job]} logs in which Google Drive folder?`,
+  }[key];
   $('newFolderName').value = '';
   $('picker').showModal();
   showFolder();
 }
 
-async function saveJob(changes) {
+async function saveJob(name, changes) {
   try {
-    state = await api.saveJob({ ...state.job, ...changes });
+    state = await api.saveJob({ name, job: { ...state.jobs[name], ...changes } });
   } catch (error) {
     showStatus(error.message, true);
   }
   render();
 }
 
-$('pickSource').addEventListener('click', () => openPicker('source'));
-$('pickTarget').addEventListener('click', () => openPicker('target'));
-$('pickLogs').addEventListener('click', () => openPicker('logs'));
+for (const name of Object.keys(SOURCES)) {
+  section(name).querySelectorAll('[data-pick]').forEach((button) => button.addEventListener('click', () => openPicker(name, button.dataset.pick)));
+  part(name, 'includeFolder').addEventListener('change', (event) => saveJob(name, { includeFolder: event.target.checked }));
+  part(name, 'copy').addEventListener('click', () => start(name, false));
+  part(name, 'preview').addEventListener('click', () => start(name, true));
+  part(name, 'openLogs').addEventListener('click', () => api.openLogs(name));
+}
 $('pickerClose').addEventListener('click', () => $('picker').close());
 $('pickerSelect').addEventListener('click', () => {
   const folder = current();
   const trail = picker.side === 'google' ? picker.trail.slice(1) : picker.trail;
   const value = { id: folder.id, name: folder.name, path: trail.map((step) => step.name).join(' / ') };
   $('picker').close();
-  saveJob({ [picker.key]: value });
+  saveJob(picker.job, { [picker.key]: value });
 });
 $('newFolderForm').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -203,7 +228,6 @@ $('newFolderForm').addEventListener('submit', async (event) => {
     button.disabled = false;
   }
 });
-$('includeFolder').addEventListener('change', (event) => saveJob({ includeFolder: event.target.checked }));
 
 // ---------- copying ----------
 
@@ -244,7 +268,7 @@ function showStats(stats) {
   $('sCopied').textContent = stats.copied;
   $('sSkipped').textContent = stats.skipped;
   $('sFolders').textContent = stats.folders;
-  $('sMismatch').textContent = (stats.differing || 0) + (stats.damaged || 0);
+  $('sMismatch').textContent = (stats.differing || 0) + (stats.damaged || 0) + (stats.unsupported || 0);
   $('sFailed').textContent = stats.failed;
 }
 
@@ -288,12 +312,15 @@ api.onEvent((event) => {
   if (event.type === 'folder') addActivity(`New folder  ${event.path}`);
   if (event.type === 'skipped') addActivity(`Already there  ${event.path}`, 'skipped');
   if (event.type === 'damaged') addActivity(`Does not match  ${event.path}`, 'failed');
+  if (event.type === 'unsupported') addActivity(`Not copied  ${event.path}`, 'failed');
   if (event.attention) addAttention(event.path, event.attention);
   if (event.type === 'failed') addActivity(`Failed  ${event.path}: ${event.message}`, 'failed');
 });
 
-async function start(preview) {
-  running = true;
+async function start(name, preview) {
+  running = name;
+  $('progress').hidden = false;
+  $('runTitle').textContent = `${preview ? 'Check' : 'Copy'}: ${SOURCES[name]} → Google Drive`;
   $('activity').replaceChildren();
   $('activity').hidden = true;
   $('attentionList').replaceChildren();
@@ -306,11 +333,11 @@ async function start(preview) {
   render();
   try {
     const finished = new Promise((resolve) => { finish = resolve; });
-    await api.start({ preview }); // rejects if the run could not start
+    await api.start({ job: name, preview }); // rejects if the run could not start
     const { status, message, stats, log } = await finished;
     showStats(stats);
     // Everything that is listed under "Needs your attention".
-    const open = stats.differing + stats.damaged + stats.failed;
+    const open = stats.differing + stats.damaged + stats.unsupported + stats.failed;
     const note = open ? ` ${open} item(s) need your attention, listed below.` : '';
     if (status === 'error') showStatus(`Stopped: ${message}`, true);
     else if (status === 'cancelled') showStatus(`Cancelled. The next run continues with what is left.${note}`);
@@ -322,23 +349,21 @@ async function start(preview) {
     showStatus(error.message, true);
   } finally {
     finish = null;
-    running = false;
+    running = '';
     // A check, or a run that stopped before the total was known, has no percentage to show.
     $('overall').hidden = !planned;
     render();
   }
 }
 
-$('copy').addEventListener('click', () => start(false));
-$('preview').addEventListener('click', () => start(true));
 $('cancel').addEventListener('click', () => {
   showStatus('Cancelling…');
   api.cancel();
 });
-$('openLogs').addEventListener('click', () => api.openLogs());
 
 api.state().then((value) => {
   state = value;
   running = value.running;
+  if (running) $('progress').hidden = false;
   render();
 });

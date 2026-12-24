@@ -12,11 +12,12 @@
     <header class="top">
       <img src="logo.png" alt="" width="42" height="42">
       <b>K2G</b>
-      <span>kDrive → Google Drive</span>
+      <span>kDrive &amp; OneDrive → Google Drive</span>
+      <span class="note top-note">Only adds. Never deletes or overwrites anything.</span>
     </header>
 
     <h2>Accounts</h2>
-    <div class="grid">
+    <div class="grid three accounts">
       <form class="card" id="kdriveForm">
         <h3>kDrive <span class="badge" id="kdriveBadge">Not connected</span></h3>
         <div class="fields" id="kdriveFields">
@@ -37,6 +38,26 @@
           <button type="button" class="link" data-disconnect="kdrive">Disconnect</button>
         </div>
         <p class="error" id="kdriveError" role="alert"></p>
+      </form>
+
+      <form class="card" id="onedriveForm">
+        <h3>OneDrive <span class="badge" id="onedriveBadge">Not connected</span></h3>
+        <div class="fields" id="onedriveFields">
+          <label>Application (client) ID <small>from your Microsoft app registration</small>
+            <input id="msClientId" type="text" autocomplete="off" spellcheck="false">
+          </label>
+          <div class="row">
+            <button type="submit" class="btn primary" id="onedriveConnect">Sign in with Microsoft</button>
+            <button type="button" class="btn" id="onedriveCancel" hidden>Cancel</button>
+            <button type="button" class="link" data-link="microsoftApps">App registrations</button>
+          </div>
+        </div>
+        <div class="row connected" id="onedriveDone" hidden>
+          <span id="onedriveWho"></span>
+          <button type="button" class="link" data-edit="onedrive">Sign in again</button>
+          <button type="button" class="link" data-disconnect="onedrive">Disconnect</button>
+        </div>
+        <p class="error" id="onedriveError" role="alert"></p>
       </form>
 
       <form class="card" id="googleForm">
@@ -63,56 +84,90 @@
       </form>
     </div>
 
-    <h2>Folders</h2>
-    <div class="grid three">
-      <div class="card folder">
-        <span class="label">From · kDrive</span>
-        <span class="path" id="sourcePath">No folder chosen</span>
-        <button type="button" class="btn" id="pickSource">Choose…</button>
-      </div>
-      <div class="card folder">
-        <span class="label">To · Google Drive</span>
-        <span class="path" id="targetPath">No folder chosen</span>
-        <button type="button" class="btn" id="pickTarget">Choose…</button>
-      </div>
-      <div class="card folder">
-        <span class="label">Logs · Google Drive</span>
-        <span class="path" id="logsPath">No folder chosen</span>
-        <div class="row">
-          <button type="button" class="btn" id="pickLogs">Choose…</button>
-          <button type="button" class="link" id="openLogs" hidden>Open in Drive</button>
+    <section class="job" data-job="kdrive">
+      <h2>kDrive → Google Drive</h2>
+      <div class="grid three">
+        <div class="card folder">
+          <span class="label">From · kDrive</span>
+          <span class="path" data-path="source">No folder chosen</span>
+          <button type="button" class="btn" data-pick="source">Choose…</button>
+        </div>
+        <div class="card folder">
+          <span class="label">To · Google Drive</span>
+          <span class="path" data-path="target">No folder chosen</span>
+          <button type="button" class="btn" data-pick="target">Choose…</button>
+        </div>
+        <div class="card folder">
+          <span class="label">Logs · Google Drive</span>
+          <span class="path" data-path="logs">No folder chosen</span>
+          <div class="row">
+            <button type="button" class="btn" data-pick="logs">Choose…</button>
+            <button type="button" class="link" data-role="openLogs" hidden>Open in Drive</button>
+          </div>
         </div>
       </div>
-    </div>
-    <label class="check"><input type="checkbox" id="includeFolder">
-      <span>Also create the kDrive folder itself inside the Google folder</span></label>
-    <p class="hint" id="resultHint"></p>
+      <label class="check"><input type="checkbox" data-role="includeFolder">
+        <span>Also create the kDrive folder itself inside the Google folder</span></label>
+      <p class="hint" data-role="hint"></p>
+      <div class="row actions">
+        <button type="button" class="btn primary" data-role="copy">▶ Copy now</button>
+        <button type="button" class="btn" data-role="preview">Check first</button>
+      </div>
+    </section>
 
-    <div class="row actions">
-      <button type="button" class="btn primary" id="copy">▶ Copy now</button>
-      <button type="button" class="btn" id="preview">Check first</button>
-      <button type="button" class="btn" id="cancel" hidden>Cancel</button>
-      <span class="note">K2G only adds. It never deletes or overwrites anything.</span>
-    </div>
+    <section class="job" data-job="onedrive">
+      <h2>OneDrive → Google Drive</h2>
+      <div class="grid three">
+        <div class="card folder">
+          <span class="label">From · OneDrive</span>
+          <span class="path" data-path="source">No folder chosen</span>
+          <button type="button" class="btn" data-pick="source">Choose…</button>
+        </div>
+        <div class="card folder">
+          <span class="label">To · Google Drive</span>
+          <span class="path" data-path="target">No folder chosen</span>
+          <button type="button" class="btn" data-pick="target">Choose…</button>
+        </div>
+        <div class="card folder">
+          <span class="label">Logs · Google Drive</span>
+          <span class="path" data-path="logs">No folder chosen</span>
+          <div class="row">
+            <button type="button" class="btn" data-pick="logs">Choose…</button>
+            <button type="button" class="link" data-role="openLogs" hidden>Open in Drive</button>
+          </div>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" data-role="includeFolder">
+        <span>Also create the OneDrive folder itself inside the Google folder</span></label>
+      <p class="hint" data-role="hint"></p>
+      <div class="row actions">
+        <button type="button" class="btn primary" data-role="copy">▶ Copy now</button>
+        <button type="button" class="btn" data-role="preview">Check first</button>
+      </div>
+    </section>
 
-    <div class="card overall" id="overall" hidden>
-      <div class="row"><b id="percent"></b><span class="note" id="overallText"></span></div>
-      <progress id="bar" max="100" value="0" aria-label="Overall progress"></progress>
-    </div>
-    <p class="status" id="status" role="status"></p>
-    <dl class="stats" id="stats" hidden>
-      <div class="card"><dt id="copiedLabel">Copied</dt><dd id="sCopied">0</dd></div>
-      <div class="card"><dt>Already there</dt><dd id="sSkipped">0</dd></div>
-      <div class="card"><dt>New folders</dt><dd id="sFolders">0</dd></div>
-      <div class="card"><dt>Not matching</dt><dd id="sMismatch">0</dd></div>
-      <div class="card"><dt>Failed</dt><dd id="sFailed">0</dd></div>
-    </dl>
-    <div class="card attention" id="attention" hidden>
-      <h3>Needs your attention</h3>
-      <p class="note">K2G has not deleted or overwritten anything. You decide what to do with these.</p>
-      <ul id="attentionList"></ul>
-    </div>
-    <ul class="activity card" id="activity" hidden></ul>
+    <section id="progress" hidden>
+      <h2 id="runTitle"></h2>
+      <div class="card overall" id="overall" hidden>
+        <div class="row"><b id="percent"></b><span class="note" id="overallText"></span>
+          <button type="button" class="btn push" id="cancel" hidden>Cancel</button></div>
+        <progress id="bar" max="100" value="0" aria-label="Overall progress"></progress>
+      </div>
+      <p class="status" id="status" role="status"></p>
+      <dl class="stats" id="stats" hidden>
+        <div class="card"><dt id="copiedLabel">Copied</dt><dd id="sCopied">0</dd></div>
+        <div class="card"><dt>Already there</dt><dd id="sSkipped">0</dd></div>
+        <div class="card"><dt>New folders</dt><dd id="sFolders">0</dd></div>
+        <div class="card"><dt>Needs a look</dt><dd id="sMismatch">0</dd></div>
+        <div class="card"><dt>Failed</dt><dd id="sFailed">0</dd></div>
+      </dl>
+      <div class="card attention" id="attention" hidden>
+        <h3>Needs your attention</h3>
+        <p class="note">K2G has not deleted or overwritten anything. You decide what to do with these.</p>
+        <ul id="attentionList"></ul>
+      </div>
+      <ul class="activity card" id="activity" hidden></ul>
+    </section>
   </main>
 
   <dialog id="picker">

@@ -3,18 +3,18 @@
 
 const pad = (n) => String(n).padStart(2, '0');
 
-function createRunLog({ version, preview, job, now = new Date() }) {
+function createRunLog({ version, preview, job, sourceName = 'kDrive', now = new Date() }) {
   const day = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   const time = `${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
   const lines = [
     `K2G ${version} ${preview ? 'check (nothing is copied)' : 'copy'}, ${day} ${time.replaceAll('-', ':')}`,
-    `From kDrive: ${job.source.path}`,
+    `From ${sourceName}: ${job.source.path}`,
     `To Google Drive: ${job.target.path}`,
     '',
   ];
   const attention = [];
   return {
-    name: `K2G ${day} ${time} ${preview ? 'check' : 'copy'}.txt`,
+    name: `K2G ${day} ${time} ${sourceName} ${preview ? 'check' : 'copy'}.txt`,
     add(event) {
       if (['progress', 'scan', 'plan'].includes(event.type)) return;
       const note = event.attention || event.message;
@@ -28,7 +28,7 @@ function createRunLog({ version, preview, job, now = new Date() }) {
         '',
         ...(attention.length ? [`NEEDS YOUR ATTENTION (${attention.length})`, ...attention, ''] : []),
         `${status.toUpperCase()}${message ? `: ${message}` : ''}`,
-        `files found ${stats.filesFound}, ${preview ? 'to copy' : 'copied'} ${stats.copied}, already there ${stats.skipped}, not matching ${stats.differing + stats.damaged}, failed ${stats.failed}, new folders ${stats.folders}`,
+        `files found ${stats.filesFound}, ${preview ? 'to copy' : 'copied'} ${stats.copied}, already there ${stats.skipped}, need a look ${stats.differing + stats.damaged + (stats.unsupported || 0)}, failed ${stats.failed}, new folders ${stats.folders}`,
         'K2G deleted and overwrote nothing.',
         '',
       ].join('\n');
