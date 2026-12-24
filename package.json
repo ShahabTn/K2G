@@ -1,7 +1,7 @@
 {
   "name": "k2g",
   "productName": "K2G",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Copy a kDrive folder to Google Drive, skipping files that already exist",
   "author": "ShahabTn",
   "private": true,

@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, shell, safeStorage, powerSaveBlocker, dialog, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, safeStorage, powerSaveBlocker, dialog, nativeTheme, screen } = require('electron');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { Store } = require('./store');
@@ -292,8 +292,8 @@ function registerHandlers() {
 
 function createWindow() {
   window = new BrowserWindow({
-    width: 900,
-    height: 820,
+    width: Math.min(1280, screen.getPrimaryDisplay().workAreaSize.width),
+    height: Math.min(800, screen.getPrimaryDisplay().workAreaSize.height),
     minWidth: 640,
     minHeight: 560,
     backgroundColor: '#131416',
